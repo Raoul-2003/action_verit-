@@ -157,6 +157,11 @@ const NET = {
   lastSpinSeq: 0,
   lastWheelAngle: 0,
   pendingSpinTarget: null,
+  recording: false,
+  recSec: 0,
+  recorder: null,
+  recStream: null,
+  recTimer: null,
   status: 'idle', // idle | connecting | ready | error
   statusMsg: ''
 };
@@ -264,6 +269,7 @@ function clearFbListeners() {
 
 function disconnectOnline(keepScreen = false) {
   clearSpin();
+  stopVoiceRecording(false);
   if (S.online && NET.playerRef && S.scr !== 'game') {
     try {
       if (NET.chatRef) {
@@ -570,13 +576,8 @@ function joinOnlineRoom(inputCode) {
     });
 }
 
-function sendChat(e) {
-  if (e) e.preventDefault();
-  const inp = (e && e.target && e.target.querySelector && e.target.querySelector('input')) || document.getElementById('chat-input');
-  if (!inp) return;
-  const text = inp.value.trim();
-  if (!text || !NET.chatRef) return;
-  inp.value = '';
+function pushChatPayload(extra) {
+  if (!NET.chatRef) return;
   const msg = {
     id: makeId(),
     fromId: S.me.id,
@@ -584,10 +585,144 @@ function sendChat(e) {
     avatar: S.me.avatar,
     photo: S.me.photo,
     c: S.me.c,
-    text,
-    time: nowTime()
+    time: nowTime(),
+    ...extra
   };
   NET.chatRef.push(msg);
+}
+
+function sendChat(e) {
+  if (e) e.preventDefault();
+  const inp = (e && e.target && e.target.querySelector && e.target.querySelector('input[type="text"]')) || document.getElementById('chat-input');
+  if (!inp) return;
+  const text = inp.value.trim();
+  if (!text || !NET.chatRef) return;
+  inp.value = '';
+  pushChatPayload({ text });
+}
+
+function sendChatPhoto(input) {
+  const file = input && input.files && input.files[0];
+  if (input) input.value = '';
+  if (!file || !file.type.startsWith('image/') || !NET.chatRef) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 720;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+      pushChatPayload({ mediaType: 'image', mediaData: canvas.toDataURL('image/jpeg', 0.78) });
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function sendChatVideo(input) {
+  const file = input && input.files && input.files[0];
+  if (input) input.value = '';
+  if (!file || !file.type.startsWith('video/') || !NET.chatRef) return;
+  if (file.size > 3 * 1024 * 1024) {
+    if (typeof showToast === 'function') showToast('Vidéo trop lourde (max 3 Mo). Envoyez un extrait plus court.');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    pushChatPayload({ mediaType: 'video', mediaData: reader.result });
+  };
+  reader.readAsDataURL(file);
+}
+
+function stopVoiceRecording(sendResult = true) {
+  if (NET.recTimer) {
+    clearInterval(NET.recTimer);
+    NET.recTimer = null;
+  }
+  const rec = NET.recorder;
+  const stream = NET.recStream;
+  NET.recorder = null;
+  NET.recStream = null;
+  NET.recording = false;
+  if (rec && rec.state !== 'inactive') {
+    rec._discard = !sendResult;
+    try {
+      rec.stop();
+    } catch (e) {}
+  } else if (stream) {
+    stream.getTracks().forEach((t) => t.stop());
+  }
+}
+
+function toggleVoiceRecord() {
+  if (NET.recording) {
+    stopVoiceRecording(true);
+    draw();
+    return;
+  }
+  if (!NET.chatRef) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+    if (typeof showToast === 'function') showToast('Enregistrement vocal non supporté sur ce navigateur.');
+    return;
+  }
+  navigator.mediaDevices
+    .getUserMedia({ audio: true })
+    .then((stream) => {
+      const mime =
+        ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(
+          (m) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)
+        ) || '';
+      const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      const chunks = [];
+      NET.recorder = rec;
+      NET.recStream = stream;
+      NET.recording = true;
+      NET.recSec = 0;
+
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const dur = NET.recSec;
+        NET.recSec = 0;
+        if (rec._discard || !chunks.length) {
+          draw();
+          return;
+        }
+        const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+        if (blob.size > 3 * 1024 * 1024) {
+          if (typeof showToast === 'function') showToast('Vocal trop volumineux (max 3 Mo).');
+          draw();
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          pushChatPayload({ mediaType: 'audio', mediaData: reader.result, duration: dur });
+          draw();
+        };
+        reader.readAsDataURL(blob);
+      };
+
+      rec.start();
+      NET.recTimer = setInterval(() => {
+        NET.recSec++;
+        const lbl = document.getElementById('rec-timer');
+        if (lbl) lbl.textContent = `${NET.recSec}s`;
+        if (NET.recSec >= 45) {
+          stopVoiceRecording(true);
+        }
+      }, 1000);
+      draw();
+    })
+    .catch(() => {
+      if (typeof showToast === 'function') showToast('Autorisez le micro pour envoyer un message vocal.');
+    });
 }
 
 function toggleChatDrawer(open) {
@@ -607,12 +742,22 @@ function renderChatMessagesHtml() {
         return `<div class="chat-sys">${esc(m.text)}</div>`;
       }
       const isMe = m.fromId === S.me.id;
+      let mediaHtml = '';
+      if (m.mediaType === 'image' && m.mediaData) {
+        mediaHtml = `<img class="chat-media-img" src="${m.mediaData}" alt="Photo partagée" onclick="S.mediaPreview='${m.mediaData}';draw()">`;
+      } else if (m.mediaType === 'video' && m.mediaData) {
+        mediaHtml = `<video class="chat-media-vid" controls playsinline preload="metadata" src="${m.mediaData}"></video>`;
+      } else if (m.mediaType === 'audio' && m.mediaData) {
+        const dur = m.duration ? ` (${m.duration}s)` : '';
+        mediaHtml = `<div style="font-size:10px;opacity:.85;margin-top:2px">Message vocal${dur}</div><audio class="chat-media-aud" controls src="${m.mediaData}"></audio>`;
+      }
       return `
         <div class="chat-msg ${isMe ? 'me' : ''}">
           ${renderAvatar({ n: m.fromName, avatar: m.avatar, photo: m.photo, c: m.c || 0 }, 'sm')}
           <div class="chat-bubble">
             <div class="chat-meta"><span>${esc(m.fromName)}</span><span>${esc(m.time)}</span></div>
-            <div>${esc(m.text)}</div>
+            ${m.text ? `<div>${esc(m.text)}</div>` : ''}
+            ${mediaHtml}
           </div>
         </div>`;
     })
@@ -625,7 +770,7 @@ function renderChatPanel(isDrawer = false) {
   return `
     <aside class="chat-panel" aria-label="Tchat de la partie">
       <div class="chat-head">
-        <span class="row" style="gap:8px">${ico('message', 17)} Discussion en direct</span>
+        <span class="row" style="gap:8px">${ico('chat', 17)} Discussion en direct</span>
         <span class="chat-status">
           <span class="dot-live" aria-hidden="true"></span>
           ${S.players.length} connecté(s)
@@ -636,8 +781,31 @@ function renderChatPanel(isDrawer = false) {
         ${renderChatMessagesHtml()}
       </div>
       <form class="chat-form" onsubmit="sendChat(event)">
-        <input id="${inputId}" type="text" maxlength="180" placeholder="Écrire un message…" aria-label="Message du tchat">
-        <button type="submit" class="btn chat-send" aria-label="Envoyer">${ico('send', 17)}</button>
+        ${
+          NET.recording
+            ? `<div class="chat-rec-bar">
+                <span>Enregistrement vocal en cours (<strong id="rec-timer">${NET.recSec}s</strong>)</span>
+                <button type="button" class="x" style="color:inherit;font-size:11px;font-weight:800" onclick="stopVoiceRecording(false);draw()">Annuler</button>
+              </div>`
+            : ''
+        }
+        <div class="chat-input-row">
+          <div class="chat-tools">
+            <label class="chat-media-btn" title="Envoyer une photo" aria-label="Envoyer une photo">
+              ${ico('image', 16)}
+              <input type="file" accept="image/*" onchange="sendChatPhoto(this)">
+            </label>
+            <label class="chat-media-btn" title="Envoyer une vidéo" aria-label="Envoyer une vidéo">
+              ${ico('video', 16)}
+              <input type="file" accept="video/*" onchange="sendChatVideo(this)">
+            </label>
+            <button type="button" class="chat-media-btn ${NET.recording ? 'rec' : ''}" title="${NET.recording ? 'Envoyer le vocal' : 'Message vocal'}" aria-label="Message vocal" onclick="toggleVoiceRecord()">
+              ${ico(NET.recording ? 'stop' : 'mic', 16)}
+            </button>
+          </div>
+          <input id="${inputId}" type="text" maxlength="180" placeholder="Message…" aria-label="Message du tchat">
+          <button type="submit" class="btn chat-send" aria-label="Envoyer">${ico('send', 16)}</button>
+        </div>
       </form>
     </aside>`;
 }

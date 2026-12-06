@@ -1,13 +1,13 @@
 const CATS = {
-  amour: ['heart', 'Amour et romance'],
-  humour: ['smile', 'Humour'],
-  couple: ['couple', 'Couple et complicité'],
-  soi: ['brain', 'Connaissance de soi'],
-  audacieux: ['flame', 'Audacieux'],
-  amitie: ['users', 'Amitié et relations'],
-  perso: ['message', 'Questions personnelles'],
-  defis: ['sparkles', 'Défis amusants'],
-  mine: ['star', 'Mes cartes']
+  humour: ['laugh', 'Humour', 'yellow'],
+  amitie: ['users', 'Amitié & relations', 'blue'],
+  defis: ['bolt', 'Défis amusants', 'orange'],
+  soi: ['brain', 'Connaissance de soi', 'violet'],
+  perso: ['eye', 'Questions personnelles', 'mint'],
+  amour: ['heart', 'Amour & romance', 'pink'],
+  couple: ['spark', 'Couple & complicité', 'rose'],
+  audacieux: ['flame', 'Audacieux', 'red'],
+  mine: ['cards', 'Mes cartes', 'purple']
 };
 
 const LV = ['Doux', 'Moyen', 'Audacieux'];
