@@ -146,21 +146,19 @@ function renderAvatarPicker(target, idx, currentPlayer) {
     </div>`;
 }
 
-// Moteur multijoueur temps réel (PeerJS WebRTC pour Vercel multi-régions / multi-pays)
+// Moteur multijoueur temps réel (Firebase Realtime Database — multi-régions & multi-pays)
 const NET = {
-  peer: null,
-  conns: new Map(),
-  hostConn: null,
+  db: null,
+  roomRef: null,
+  actionsRef: null,
+  chatRef: null,
+  playerRef: null,
+  listeners: [],
+  lastSpinSeq: 0,
+  lastWheelAngle: 0,
+  pendingSpinTarget: null,
   status: 'idle', // idle | connecting | ready | error
   statusMsg: ''
-};
-
-const ICE_CFG = {
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' }
-  ]
 };
 
 function makeId() {
@@ -171,26 +169,123 @@ function nowTime() {
   return new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 }
 
+function getActiveFirebaseConfig() {
+  const fileCfg = typeof window !== 'undefined' ? window.FIREBASE_CONFIG : null;
+  const saved = ld('lg_fb_cfg', null);
+  const merged = { ...(fileCfg || {}), ...(saved || {}) };
+  if (merged.apiKey && merged.databaseURL) {
+    return merged;
+  }
+  return null;
+}
+
+function isFirebaseConfigured() {
+  return Boolean(getActiveFirebaseConfig());
+}
+
+function getFirebaseDb() {
+  if (typeof firebase === 'undefined') {
+    return null;
+  }
+  const cfg = getActiveFirebaseConfig();
+  if (!cfg) {
+    return null;
+  }
+  if (!firebase.apps.length) {
+    firebase.initializeApp(cfg);
+  }
+  return firebase.database();
+}
+
+function saveQuickFirebaseConfig() {
+  const inp = document.getElementById('fb-cfg-input');
+  if (!inp) return;
+  const raw = inp.value.trim();
+  if (!raw) return;
+  try {
+    const fileCfg = (typeof window !== 'undefined' ? window.FIREBASE_CONFIG : null) || {};
+    if (/^https:\/\/[^\s"']+$/i.test(raw)) {
+      const cfg = { ...fileCfg, databaseURL: raw.replace(/\/+$/, '') };
+      if (!cfg.apiKey) {
+        NET.status = 'error';
+        NET.statusMsg = 'apiKey manquant dans firebase-config.js.';
+        draw();
+        return;
+      }
+      sv('lg_fb_cfg', cfg);
+      NET.status = 'ready';
+      NET.statusMsg = 'URL Realtime Database enregistrée !';
+      draw();
+      return;
+    }
+    const extract = (key) => {
+      const m = raw.match(new RegExp(`["']?${key}["']?\\s*:\\s*["']([^"']+)["']`));
+      return m ? m[1] : '';
+    };
+    const cfg = {
+      apiKey: extract('apiKey') || fileCfg.apiKey || '',
+      authDomain: extract('authDomain') || fileCfg.authDomain || '',
+      databaseURL: extract('databaseURL') || fileCfg.databaseURL || '',
+      projectId: extract('projectId') || fileCfg.projectId || '',
+      storageBucket: extract('storageBucket') || fileCfg.storageBucket || '',
+      messagingSenderId: extract('messagingSenderId') || fileCfg.messagingSenderId || '',
+      appId: extract('appId') || fileCfg.appId || ''
+    };
+    if (!cfg.apiKey || !cfg.databaseURL) {
+      NET.status = 'error';
+      NET.statusMsg = 'Configuration invalide : vérifiez que apiKey et databaseURL sont présents.';
+      draw();
+      return;
+    }
+    sv('lg_fb_cfg', cfg);
+    NET.status = 'ready';
+    NET.statusMsg = 'Firebase configuré sur cet appareil !';
+    draw();
+  } catch (e) {
+    NET.status = 'error';
+    NET.statusMsg = 'Impossible de lire la configuration Firebase.';
+    draw();
+  }
+}
+
+function addFbListener(ref, ev, fn) {
+  ref.on(ev, fn);
+  NET.listeners.push([ref, ev, fn]);
+}
+
+function clearFbListeners() {
+  for (const [ref, ev, fn] of NET.listeners) {
+    try {
+      ref.off(ev, fn);
+    } catch (e) {}
+  }
+  NET.listeners = [];
+}
+
 function disconnectOnline(keepScreen = false) {
   clearSpin();
-  if (NET.hostConn) {
+  if (S.online && NET.playerRef && S.scr !== 'game') {
     try {
-      NET.hostConn.close();
+      if (NET.chatRef) {
+        NET.chatRef.push({
+          id: makeId(),
+          sys: true,
+          text: `${S.me.n.trim() || 'Un joueur'} a quitté la salle.`,
+          time: nowTime()
+        });
+      }
+      NET.playerRef.remove();
     } catch (e) {}
-    NET.hostConn = null;
   }
-  for (const conn of NET.conns.values()) {
-    try {
-      conn.close();
-    } catch (e) {}
-  }
-  NET.conns.clear();
-  if (NET.peer) {
-    try {
-      NET.peer.destroy();
-    } catch (e) {}
-    NET.peer = null;
-  }
+  clearFbListeners();
+  NET.db = null;
+  NET.roomRef = null;
+  NET.actionsRef = null;
+  NET.chatRef = null;
+  NET.playerRef = null;
+  NET.lastSpinSeq = 0;
+  NET.lastWheelAngle = 0;
+  NET.pendingSpinTarget = null;
   NET.status = 'idle';
   NET.statusMsg = '';
   S.online = null;
@@ -200,59 +295,143 @@ function disconnectOnline(keepScreen = false) {
   if (!keepScreen) draw();
 }
 
-function buildStateSnapshot() {
-  return {
-    type: 'state',
-    code: S.online.code,
-    players: S.players,
-    cats: S.cats,
-    lvls: S.lvls,
-    rounds: S.rounds,
-    g: S.g,
-    scr: S.scr === 'game' || S.scr === 'end' ? S.scr : 'online',
-    chat: S.chat
-  };
-}
-
-function broadcastAll(payload) {
-  for (const conn of NET.conns.values()) {
-    if (conn.open) {
-      try {
-        conn.send(payload);
-      } catch (e) {}
-    }
-  }
-}
-
 function addSystemChat(text) {
-  S.chat.push({ id: makeId(), sys: true, text, time: nowTime() });
-  S.chat = S.chat.slice(-80);
-}
-
-function pushChatMessage(msg) {
-  S.chat.push(msg);
-  S.chat = S.chat.slice(-80);
-  if (!S.chatOpen && msg.fromId !== S.me.id) {
-    S.unreadChat++;
-  }
+  if (!NET.chatRef) return;
+  NET.chatRef.push({ id: makeId(), sys: true, text, time: nowTime() });
 }
 
 function syncMyOnlineProfile() {
-  if (!S.online) return;
-  if (S.online.role === 'host') {
-    const me = S.players.find((p) => p.id === S.me.id);
-    if (me) {
-      me.n = S.me.n.trim() || 'Hôte';
-      me.avatar = S.me.avatar;
-      me.photo = S.me.photo;
-    }
-    broadcastAll(buildStateSnapshot());
-  } else if (NET.hostConn && NET.hostConn.open) {
-    NET.hostConn.send({
-      type: 'profile',
-      player: { id: S.me.id, n: S.me.n.trim() || 'Joueur', avatar: S.me.avatar, photo: S.me.photo, c: S.me.c }
+  if (!S.online || !NET.playerRef) return;
+  NET.playerRef.update({
+    n: S.me.n.trim() || 'Joueur',
+    avatar: S.me.avatar || '',
+    photo: S.me.photo || ''
+  });
+}
+
+function subscribeToRoom(code, role) {
+  const roomRef = NET.roomRef;
+  const chatRef = NET.chatRef;
+
+  if (role === 'host') {
+    addListenerHostPlayers(roomRef.child('players'));
+  } else {
+    addListenerRoom(roomRef);
+  }
+  addListenerChat(chatRef);
+
+  if (role === 'host' && NET.actionsRef) {
+    addFbListener(NET.actionsRef, 'child_added', (snap) => {
+      const msg = snap.val();
+      try {
+        snap.ref.remove();
+      } catch (e) {}
+      if (!msg || !msg.name) return;
+      if (msg.name === 'spinTurn') spinTurn();
+      else if (msg.name === 'reportTooHard') reportTooHard();
+      else if (msg.name === 'resolveVote') resolveVote(Boolean(msg.agreed));
+      else if (msg.name === 'setRerollTab') setRerollTab(msg.phase);
+      else if (msg.name === 'spinReroll') spinReroll();
+      else if (msg.name === 'requestValidation') requestValidation();
+      else if (msg.name === 'validateTurn') validateTurn(Boolean(msg.ok));
+      else if (msg.name === 'nextTurn') nextTurn(false);
     });
   }
+}
+
+function addListenerHostPlayers(playersRef) {
+  addFbListener(playersRef, 'value', (snap) => {
+    const list = Object.values(snap.val() || {}).sort(
+      (a, b) => (a.joinedAt || 0) - (b.joinedAt || 0)
+    );
+    if (list.length) {
+      S.players = list;
+    }
+    if (!(S.g && S.g.spinning)) {
+      draw();
+    }
+  });
+}
+
+function addListenerRoom(roomRef) {
+  addFbListener(roomRef, 'value', (snap) => {
+    const data = snap.val();
+    if (!data) {
+      if (S.online) {
+        clearFbListeners();
+        S.online = null;
+        NET.status = 'error';
+        NET.statusMsg = 'La salle a été fermée.';
+        draw();
+      }
+      return;
+    }
+
+    const list = Object.values(data.players || {}).sort(
+      (a, b) => (a.joinedAt || 0) - (b.joinedAt || 0)
+    );
+    if (list.length) {
+      S.players = list;
+    }
+
+    S.cats = data.cats || S.cats;
+    S.lvls = data.lvls || S.lvls;
+    S.rounds = data.rounds || S.rounds;
+    const prevSeq = NET.lastSpinSeq;
+    S.g = data.g || null;
+    if (S.g && S.g.spinSeq && S.g.spinSeq !== prevSeq) {
+      NET.lastSpinSeq = S.g.spinSeq;
+      NET.pendingSpinTarget = S.g.angle;
+    } else if (S.g) {
+      NET.lastWheelAngle = S.g.angle || 0;
+      NET.pendingSpinTarget = null;
+    }
+    if (data.scr && data.scr !== S.scr) {
+      S.scr = data.scr;
+    }
+    draw();
+  });
+}
+
+function refreshChatOnly() {
+  const html = renderChatMessagesHtml();
+  let updated = false;
+  for (const cid of ['chat-msgs-desk', 'chat-msgs-drawer']) {
+    const box = document.getElementById(cid);
+    if (box) {
+      box.innerHTML = html;
+      box.scrollTop = box.scrollHeight;
+      updated = true;
+    }
+  }
+  const fab = document.querySelector && document.querySelector('.chat-fab');
+  if (fab) {
+    const oldBadge = fab.querySelector('.chat-badge');
+    if (S.unreadChat) {
+      if (oldBadge) oldBadge.textContent = String(S.unreadChat);
+    } else if (oldBadge) {
+      oldBadge.remove();
+    }
+  }
+  return updated;
+}
+
+function addListenerChat(chatRef) {
+  let initialized = false;
+  addFbListener(chatRef.limitToLast(80), 'value', (snap) => {
+    const raw = snap.val() || {};
+    const list = Object.values(raw);
+    const prevLen = S.chat.length;
+    S.chat = list;
+    if (initialized && list.length > prevLen && !S.chatOpen) {
+      const added = list.slice(prevLen).filter((m) => !m.sys && m.fromId !== S.me.id);
+      S.unreadChat += added.length;
+    }
+    initialized = true;
+    if (!refreshChatOnly() && !(S.g && S.g.spinning)) {
+      draw();
+    }
+  });
 }
 
 function hostOnlineRoom() {
@@ -262,99 +441,63 @@ function hostOnlineRoom() {
     draw();
     return;
   }
-  if (typeof Peer === 'undefined') {
+  const db = getFirebaseDb();
+  if (!db) {
     NET.status = 'error';
-    NET.statusMsg = 'Le service en ligne n’a pas pu se charger. Vérifiez votre connexion Internet.';
+    NET.statusMsg = 'Configurez d’abord Firebase pour jouer en ligne.';
     draw();
     return;
   }
   disconnectOnline(true);
+
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const code = Array.from({ length: 5 }, () => chars[Math.floor(Math.random() * 32)]).join('');
+  const mePlayer = {
+    id: S.me.id,
+    n: S.me.n.trim(),
+    c: 0,
+    avatar: S.me.avatar || 'luna',
+    photo: S.me.photo || '',
+    joinedAt: Date.now()
+  };
+
   S.code = code;
-  S.players = [{ id: S.me.id, n: S.me.n.trim(), c: 0, avatar: S.me.avatar, photo: S.me.photo }];
+  S.players = [mePlayer];
   S.online = { role: 'host', code };
   S.chat = [];
-  addSystemChat(`Salle ${code} créée. Partagez ce code avec vos amis ou votre partenaire !`);
+  NET.db = db;
+  NET.roomRef = db.ref(`rooms/${code}`);
+  NET.actionsRef = NET.roomRef.child('actions');
+  NET.chatRef = NET.roomRef.child('chat');
+  NET.playerRef = NET.roomRef.child(`players/${S.me.id}`);
   NET.status = 'connecting';
-  NET.statusMsg = 'Création de la salle en ligne…';
+  NET.statusMsg = 'Création de la salle sur Firebase…';
   draw();
 
-  const peer = new Peer(`aov-${code}`, { config: ICE_CFG });
-  NET.peer = peer;
-
-  peer.on('open', () => {
-    NET.status = 'ready';
-    NET.statusMsg = 'Salle en ligne active (multi-régions)';
-    draw();
-  });
-
-  peer.on('connection', (conn) => {
-    conn.on('data', (msg) => handleHostIncoming(conn, msg));
-    conn.on('close', () => {
-      const pid = conn._playerId;
-      NET.conns.delete(conn.peer);
-      if (pid) {
-        const left = S.players.find((p) => p.id === pid);
-        if (left && S.scr !== 'game') {
-          S.players = S.players.filter((p) => p.id !== pid);
-        }
-        if (left) addSystemChat(`${left.n} a quitté la salle.`);
-        broadcastAll(buildStateSnapshot());
-        draw();
-      }
-    });
-  });
-
-  peer.on('error', (err) => {
-    NET.status = 'error';
-    NET.statusMsg = `Erreur réseau (${err.type || 'connexion'}). Réessayez dans un instant.`;
-    draw();
-  });
-}
-
-function handleHostIncoming(conn, msg) {
-  if (!msg || !msg.type) return;
-  if (msg.type === 'join' && msg.player) {
-    const p = msg.player;
-    conn._playerId = p.id;
-    NET.conns.set(conn.peer, conn);
-    const exists = S.players.find((x) => x.id === p.id);
-    if (!exists && S.players.length < 10) {
-      S.players.push({
-        id: p.id,
-        n: String(p.n || 'Invité').slice(0, 16),
-        c: S.players.length,
-        avatar: p.avatar || 'leo',
-        photo: p.photo || ''
-      });
-      addSystemChat(`${p.n} a rejoint la partie.`);
-    }
-    broadcastAll(buildStateSnapshot());
-    draw();
-  } else if (msg.type === 'profile' && msg.player) {
-    const target = S.players.find((x) => x.id === msg.player.id);
-    if (target) {
-      target.n = String(msg.player.n || target.n).slice(0, 16);
-      target.avatar = msg.player.avatar || '';
-      target.photo = msg.player.photo || '';
-      broadcastAll(buildStateSnapshot());
+  NET.roomRef
+    .set({
+      hostId: S.me.id,
+      createdAt: Date.now(),
+      scr: 'online',
+      cats: S.cats,
+      lvls: S.lvls,
+      rounds: S.rounds,
+      players: { [S.me.id]: mePlayer },
+      g: null
+    })
+    .then(() => {
+      NET.status = 'ready';
+      NET.statusMsg = 'Salle en ligne active (Firebase temps réel)';
+      addSystemChat(`Salle ${code} créée. Partagez le lien ou le code !`);
+      subscribeToRoom(code, 'host');
       draw();
-    }
-  } else if (msg.type === 'chat' && msg.msg) {
-    pushChatMessage(msg.msg);
-    broadcastAll(buildStateSnapshot());
-    draw();
-  } else if (msg.type === 'action') {
-    if (msg.name === 'spinTurn') spinTurn();
-    else if (msg.name === 'reportTooHard') reportTooHard();
-    else if (msg.name === 'resolveVote') resolveVote(Boolean(msg.agreed));
-    else if (msg.name === 'setRerollTab') setRerollTab(msg.phase);
-    else if (msg.name === 'spinReroll') spinReroll();
-    else if (msg.name === 'requestValidation') requestValidation();
-    else if (msg.name === 'validateTurn') validateTurn(Boolean(msg.ok));
-    else if (msg.name === 'nextTurn') nextTurn(false);
-  }
+    })
+    .catch((err) => {
+      disconnectOnline(true);
+      NET.status = 'error';
+      NET.statusMsg = `Erreur Firebase : ${err && err.message ? err.message : 'accès refusé'}`;
+      draw();
+    });
 }
 
 function joinOnlineRoom(inputCode) {
@@ -371,109 +514,60 @@ function joinOnlineRoom(inputCode) {
     draw();
     return;
   }
-  if (typeof Peer === 'undefined') {
+  const db = getFirebaseDb();
+  if (!db) {
     NET.status = 'error';
-    NET.statusMsg = 'Le service en ligne n’a pas pu se charger. Vérifiez votre connexion Internet.';
+    NET.statusMsg = 'Configurez d’abord Firebase pour jouer en ligne.';
     draw();
     return;
   }
-  let connectTimer = null;
-  const failJoin = (msg) => {
-    if (connectTimer) {
-      clearTimeout(connectTimer);
-      connectTimer = null;
-    }
-    disconnectOnline(true);
-    NET.status = 'error';
-    NET.statusMsg = msg;
-    draw();
-  };
 
   disconnectOnline(true);
   S.code = code;
-  S.online = null;
+  NET.db = db;
+  NET.roomRef = db.ref(`rooms/${code}`);
+  NET.actionsRef = NET.roomRef.child('actions');
+  NET.chatRef = NET.roomRef.child('chat');
+  NET.playerRef = NET.roomRef.child(`players/${S.me.id}`);
   NET.status = 'connecting';
   NET.statusMsg = `Connexion à la salle ${code}…`;
   draw();
 
-  const peer = new Peer({ config: ICE_CFG });
-  NET.peer = peer;
-
-  connectTimer = setTimeout(() => {
-    if (NET.status === 'connecting') {
-      failJoin(`Délai dépassé : la salle ${code} est introuvable ou hors ligne.`);
-    }
-  }, 12000);
-
-  peer.on('open', () => {
-    const conn = peer.connect(`aov-${code}`, { reliable: true });
-    NET.hostConn = conn;
-    conn.on('open', () => {
-      if (connectTimer) {
-        clearTimeout(connectTimer);
-        connectTimer = null;
+  NET.roomRef
+    .once('value')
+    .then((snap) => {
+      if (!snap.exists()) {
+        disconnectOnline(true);
+        NET.status = 'error';
+        NET.statusMsg = `Salle ${code} introuvable. Vérifiez le code avec l’hôte.`;
+        draw();
+        return;
       }
-      S.online = { role: 'guest', code };
-      NET.status = 'ready';
-      NET.statusMsg = `Connecté à la salle ${code}`;
-      conn.send({
-        type: 'join',
-        player: { id: S.me.id, n: S.me.n.trim(), c: S.me.c, avatar: S.me.avatar, photo: S.me.photo }
+      const data = snap.val();
+      const currentCount = Object.keys(data.players || {}).length;
+      const myPlayer = {
+        id: S.me.id,
+        n: S.me.n.trim(),
+        c: currentCount,
+        avatar: S.me.avatar || 'leo',
+        photo: S.me.photo || '',
+        joinedAt: Date.now()
+      };
+      return NET.playerRef.set(myPlayer).then(() => {
+        S.online = { role: 'guest', code };
+        NET.status = 'ready';
+        NET.statusMsg = `Connecté à la salle ${code} (Firebase temps réel)`;
+        addSystemChat(`${myPlayer.n} a rejoint la partie.`);
+        subscribeToRoom(code, 'guest');
+        draw();
       });
+    })
+    .catch((err) => {
+      disconnectOnline(true);
+      NET.status = 'error';
+      NET.statusMsg = `Erreur Firebase : ${err && err.message ? err.message : 'connexion impossible'}`;
       draw();
     });
-    conn.on('data', (msg) => handleGuestIncoming(msg));
-    conn.on('close', () => {
-      failJoin('La connexion avec l’hôte a été interrompue.');
-    });
-  });
-
-  peer.on('error', () => {
-    failJoin(`Impossible de trouver la salle ${code}. Vérifiez le code avec l’hôte.`);
-  });
-}
-
-function handleGuestIncoming(msg) {
-  if (!msg || !msg.type) return;
-  if (msg.type === 'state') {
-    const prevLen = S.chat.length;
-    S.players = msg.players || S.players;
-    S.cats = msg.cats || S.cats;
-    S.lvls = msg.lvls || S.lvls;
-    S.rounds = msg.rounds || S.rounds;
-    S.g = msg.g;
-    S.chat = msg.chat || [];
-    if (S.chat.length > prevLen && !S.chatOpen) {
-      const added = S.chat.slice(prevLen).filter((m) => !m.sys && m.fromId !== S.me.id);
-      S.unreadChat += added.length;
-    }
-    if (msg.scr && msg.scr !== S.scr) {
-      S.scr = msg.scr;
-    }
-    draw();
-  } else if (msg.type === 'spin') {
-    animateRemoteSpin(msg.nextAngle);
-  }
-}
-
-function animateRemoteSpin(nextAngle) {
-  if (!S.g) return;
-  S.g.spinning = true;
-  const btn = document.getElementById('spin-btn');
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = 'La roue tourne…';
-  }
-  const applyRot = () => {
-    S.g.angle = nextAngle;
-    const rotor = document.getElementById('wheel-rotor');
-    if (rotor) rotor.style.transform = `rotate(${nextAngle}deg)`;
-  };
-  if (typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(() => requestAnimationFrame(applyRot));
-  } else {
-    applyRot();
-  }
 }
 
 function sendChat(e) {
@@ -481,7 +575,7 @@ function sendChat(e) {
   const inp = (e && e.target && e.target.querySelector && e.target.querySelector('input')) || document.getElementById('chat-input');
   if (!inp) return;
   const text = inp.value.trim();
-  if (!text) return;
+  if (!text || !NET.chatRef) return;
   inp.value = '';
   const msg = {
     id: makeId(),
@@ -493,13 +587,7 @@ function sendChat(e) {
     text,
     time: nowTime()
   };
-  if (S.online && S.online.role === 'host') {
-    pushChatMessage(msg);
-    broadcastAll(buildStateSnapshot());
-    draw();
-  } else if (S.online && NET.hostConn && NET.hostConn.open) {
-    NET.hostConn.send({ type: 'chat', msg });
-  }
+  NET.chatRef.push(msg);
 }
 
 function toggleChatDrawer(open) {
@@ -510,6 +598,25 @@ function toggleChatDrawer(open) {
     const box = document.getElementById('chat-msgs-drawer');
     if (box) box.scrollTop = box.scrollHeight;
   }
+}
+
+function renderChatMessagesHtml() {
+  return S.chat
+    .map((m) => {
+      if (m.sys) {
+        return `<div class="chat-sys">${esc(m.text)}</div>`;
+      }
+      const isMe = m.fromId === S.me.id;
+      return `
+        <div class="chat-msg ${isMe ? 'me' : ''}">
+          ${renderAvatar({ n: m.fromName, avatar: m.avatar, photo: m.photo, c: m.c || 0 }, 'sm')}
+          <div class="chat-bubble">
+            <div class="chat-meta"><span>${esc(m.fromName)}</span><span>${esc(m.time)}</span></div>
+            <div>${esc(m.text)}</div>
+          </div>
+        </div>`;
+    })
+    .join('');
 }
 
 function renderChatPanel(isDrawer = false) {
@@ -526,22 +633,7 @@ function renderChatPanel(isDrawer = false) {
         </span>
       </div>
       <div class="chat-msgs" id="${msgsId}">
-        ${S.chat
-          .map((m) => {
-            if (m.sys) {
-              return `<div class="chat-sys">${esc(m.text)}</div>`;
-            }
-            const isMe = m.fromId === S.me.id;
-            return `
-              <div class="chat-msg ${isMe ? 'me' : ''}">
-                ${renderAvatar({ n: m.fromName, avatar: m.avatar, photo: m.photo, c: m.c || 0 }, 'sm')}
-                <div class="chat-bubble">
-                  <div class="chat-meta"><span>${esc(m.fromName)}</span><span>${esc(m.time)}</span></div>
-                  <div>${esc(m.text)}</div>
-                </div>
-              </div>`;
-          })
-          .join('')}
+        ${renderChatMessagesHtml()}
       </div>
       <form class="chat-form" onsubmit="sendChat(event)">
         <input id="${inputId}" type="text" maxlength="180" placeholder="Écrire un message…" aria-label="Message du tchat">

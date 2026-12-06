@@ -168,15 +168,21 @@ const back = (t) => `<button class="back" onclick="go('${t}')">‹ Retour</butto
 const av = (p) => renderAvatar(p);
 
 function syncHost() {
-  if (S.online && S.online.role === 'host') {
-    broadcastAll(buildStateSnapshot());
+  if (S.online && S.online.role === 'host' && NET.roomRef) {
+    NET.roomRef.update({
+      scr: S.scr === 'game' || S.scr === 'end' ? S.scr : 'online',
+      cats: S.cats,
+      lvls: S.lvls,
+      rounds: S.rounds,
+      g: S.g
+    });
   }
 }
 
 function sendOnlineAction(name, extra = {}) {
   if (S.online && S.online.role === 'guest') {
-    if (NET.hostConn && NET.hostConn.open) {
-      NET.hostConn.send({ type: 'action', name, ...extra });
+    if (NET.actionsRef) {
+      NET.actionsRef.push({ from: S.me.id, name, ...extra });
     }
     return true;
   }
@@ -185,6 +191,7 @@ function sendOnlineAction(name, extra = {}) {
 
 function pool(type) {
   const g = S.g;
+  const used = g.used || [];
   const all = [...D, ...S.custom.map((c) => ['mine', c.t, 0, c.x])];
   let p = all.filter(
     (c) =>
@@ -195,9 +202,9 @@ function pool(type) {
   if (!p.length) {
     p = all.filter((c) => c[1] === type);
   }
-  let f = p.filter((c) => !g.used.includes(c[3]));
+  let f = p.filter((c) => !used.includes(c[3]));
   if (!f.length) {
-    g.used = g.used.filter((u) => !p.some((c) => c[3] === u));
+    g.used = used.filter((u) => !p.some((c) => c[3] === u));
     f = p;
   }
   return f;
@@ -301,14 +308,15 @@ function runSpin(slices, onDone) {
   }
   const applyRot = () => {
     S.g.angle = nextAngle;
+    NET.lastWheelAngle = nextAngle;
     const rotor = document.getElementById('wheel-rotor');
     if (rotor) {
       rotor.style.transform = `rotate(${nextAngle}deg)`;
     }
   };
-  if (S.online && S.online.role === 'host') {
-    broadcastAll({ type: 'spin', nextAngle });
-  }
+  S.g.spinSeq = (S.g.spinSeq || 0) + 1;
+  S.g.angle = nextAngle;
+  syncHost();
   if (typeof requestAnimationFrame === 'function') {
     requestAnimationFrame(() => requestAnimationFrame(applyRot));
   } else {
@@ -333,6 +341,7 @@ function spinTurn() {
   if (sendOnlineAction('spinTurn')) return;
   runSpin(TURN_SLICES, (slice) => {
     const c = drawCardFromPool(slice.t);
+    if (!S.g.used) S.g.used = [];
     S.g.card = { t: slice.t, x: c[3], mandatory: false };
     S.g.used.push(c[3]);
     S.g.phase = 'card';
@@ -378,12 +387,22 @@ function spinReroll() {
   if (sendOnlineAction('spinReroll')) return;
   if (!S.g || !S.g.rerollSlices) return;
   runSpin(S.g.rerollSlices, (slice) => {
+    if (!S.g.used) S.g.used = [];
     S.g.card = { t: slice.t, x: slice.x, mandatory: true };
     S.g.used.push(slice.x);
     S.g.phase = 'mandatory_card';
     syncHost();
     draw();
   });
+}
+
+function playerKey(p, idx) {
+  return (p && p.id) || String(idx);
+}
+
+function getScore(p, idx) {
+  const scores = (S.g && S.g.scores) || {};
+  return scores[playerKey(p, idx)] || 0;
 }
 
 function requestValidation() {
@@ -398,11 +417,12 @@ function requestValidation() {
 function validateTurn(ok) {
   if (sendOnlineAction('validateTurn', { ok })) return;
   if (!S.g) return;
-  if (!S.g.scores) S.g.scores = S.players.map(() => 0);
+  if (!S.g.scores || Array.isArray(S.g.scores)) S.g.scores = {};
   const idx = S.g.turn % S.players.length;
   const p = S.players[idx];
+  const key = playerKey(p, idx);
   if (ok) {
-    S.g.scores[idx] = (S.g.scores[idx] || 0) + 1;
+    S.g.scores[key] = (S.g.scores[key] || 0) + 1;
     if (S.online) addSystemChat(`${p.n} obtient +1 point (validé) !`);
   } else {
     S.g.failed = (S.g.failed || 0) + 1;
@@ -412,15 +432,19 @@ function validateTurn(ok) {
 }
 
 function getRanking() {
-  const scores = (S.g && S.g.scores) || S.players.map(() => 0);
   return S.players
-    .map((player, idx) => ({ player, idx, score: scores[idx] || 0 }))
+    .map((player, idx) => ({ player, idx, score: getScore(player, idx) }))
     .sort((a, b) => b.score - a.score);
 }
 
 function start() {
   clearSpin();
   S.players = S.players.filter((p) => p.n.trim());
+  const scores = {};
+  S.players.forEach((p, idx) => {
+    if (!p.id) p.id = `p_${idx}`;
+    scores[p.id] = 0;
+  });
   S.g = {
     turn: 0,
     total: S.players.length * S.rounds,
@@ -429,12 +453,16 @@ function start() {
     done: 0,
     skipped: 0,
     failed: 0,
-    scores: S.players.map(() => 0),
+    scores,
     phase: 'spin_turn',
     angle: 0,
+    spinSeq: 0,
     spinning: false,
     rerollSlices: null
   };
+  NET.lastWheelAngle = 0;
+  NET.lastSpinSeq = 0;
+  NET.pendingSpinTarget = null;
   if (S.online && S.online.role === 'host') {
     addSystemChat('La partie commence !');
   }
@@ -841,17 +869,19 @@ const V = {
     }
 
     const activeIdx = g.turn % S.players.length;
-    const scores = g.scores || S.players.map(() => 0);
     const scoreboardHtml = `
       <div class="scoreboard" aria-label="Scores en direct">
         ${S.players
           .map(
-            (pl, idx) => `
+            (pl, idx) => {
+              const pts = getScore(pl, idx);
+              return `
             <div class="score-pill ${idx === activeIdx ? 'active' : ''}">
               ${renderAvatar(pl, 'sm')}
               <span>${esc(pl.n)}</span>
-              <span class="score-pts">${scores[idx] || 0} pt${(scores[idx] || 0) > 1 ? 's' : ''}</span>
-            </div>`
+              <span class="score-pts">${pts} pt${pts > 1 ? 's' : ''}</span>
+            </div>`;
+            }
           )
           .join('')}
       </div>`;
@@ -951,30 +981,40 @@ const V = {
       ${S.editingAvatar && S.editingAvatar.target === 'me' ? renderAvatarPicker('me', 0, S.me) : ''}`;
 
     if (!inRoom) {
+      const fbReady = isFirebaseConfigured();
       return `
         ${back('home')}
         <h2>Jouer en ligne</h2>
-        <p class="sub">Jouez à distance avec vos amis ou votre partenaire, partout dans le monde, avec tchat en direct.</p>
+        <p class="sub">Jouez à distance en temps réel via Firebase, partout dans le monde, avec tchat en direct.</p>
         ${profileBox}
         ${NET.statusMsg ? `<div class="notice" style="margin-top:12px">${ico('globe', 16)} ${esc(NET.statusMsg)}</div>` : ''}
-        <div class="stack" style="margin-top:14px">
-          <button class="btn" onclick="hostOnlineRoom()">${ico('globe', 18)} Créer une salle</button>
-          <div class="row" style="margin-top:4px">
-            <input
-              id="join-code"
-              type="text"
-              placeholder="Code à 5 caractères"
-              maxlength="5"
-              value="${esc(S.joinCode)}"
-              oninput="S.joinCode=this.value.toUpperCase()"
-              aria-label="Code d’invitation"
-              style="text-transform:uppercase;text-align:center;letter-spacing:0.15em"
-            >
-            <button class="btn ghost" style="width:auto;min-width:125px" onclick="joinOnlineRoom(S.joinCode)">Rejoindre</button>
-          </div>
-        </div>
+        ${
+          !fbReady
+            ? `<div class="agree-box" style="text-align:left;margin-top:14px">
+                <h3>URL Realtime Database requise</h3>
+                <p>Votre projet Firebase (<strong>${esc((window.FIREBASE_CONFIG && window.FIREBASE_CONFIG.projectId) || 'action-8ff20')}</strong>) est bien renseigné, il manque uniquement <code>databaseURL</code> dans <strong>firebase-config.js</strong> après activation de <strong>Realtime Database</strong> :</p>
+                <input id="fb-cfg-input" type="text" placeholder="https://action-8ff20-default-rtdb.europe-west1.firebasedatabase.app">
+                <button class="btn" style="margin-top:10px" onclick="saveQuickFirebaseConfig()">Enregistrer l’URL</button>
+              </div>`
+            : `<div class="stack" style="margin-top:14px">
+                <button class="btn" onclick="hostOnlineRoom()">${ico('globe', 18)} Créer une salle</button>
+                <div class="row" style="margin-top:4px">
+                  <input
+                    id="join-code"
+                    type="text"
+                    placeholder="Code à 5 caractères"
+                    maxlength="5"
+                    value="${esc(S.joinCode)}"
+                    oninput="S.joinCode=this.value.toUpperCase()"
+                    aria-label="Code d’invitation"
+                    style="text-transform:uppercase;text-align:center;letter-spacing:0.15em"
+                  >
+                  <button class="btn ghost" style="width:auto;min-width:125px" onclick="joinOnlineRoom(S.joinCode)">Rejoindre</button>
+                </div>
+              </div>`
+        }
         <div class="hi" style="margin-top:18px">
-          <small>Connexion pair-à-pair directe compatible avec l’hébergement statique sur Vercel. Créez une salle et partagez simplement le code à 5 caractères.</small>
+          <small>Synchronisation temps réel via Firebase Realtime Database — compatible Vercel, Wi-Fi et réseaux 4G/5G internationaux.</small>
         </div>`;
     }
 
@@ -1117,7 +1157,28 @@ function draw() {
 
   const wide = Boolean(S.online && (S.scr === 'online' || S.scr === 'game'));
   if ($.classList) $.classList.toggle('wide', wide);
+
+  const pendingTarget = NET.pendingSpinTarget;
+  if (pendingTarget != null && S.g) {
+    S.g.angle = NET.lastWheelAngle;
+  }
+
   $.innerHTML = `<div class="screen-anim">${V[S.scr]()}</div>`;
+
+  if (pendingTarget != null && S.g) {
+    S.g.angle = pendingTarget;
+    NET.pendingSpinTarget = null;
+    const applyRemoteRot = () => {
+      NET.lastWheelAngle = pendingTarget;
+      const rotor = document.getElementById('wheel-rotor');
+      if (rotor) rotor.style.transform = `rotate(${pendingTarget}deg)`;
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => requestAnimationFrame(applyRemoteRot));
+    } else {
+      applyRemoteRot();
+    }
+  }
 
   for (const cid of ['chat-msgs-desk', 'chat-msgs-drawer']) {
     const box = document.getElementById(cid);
