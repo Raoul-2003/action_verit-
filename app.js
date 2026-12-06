@@ -724,16 +724,16 @@ function renderTopbar() {
       </button>
 
       <nav class="desktop-nav" aria-label="Navigation principale">
-        <button class="nav-link ${playActive ? 'active' : ''}" onclick="go('home')">${ico('home', 16)} Jouer</button>
-        <button class="nav-link ${S.scr === 'custom' ? 'active' : ''}" onclick="go('custom')">${ico('cards', 16)} Mes cartes</button>
-        <button class="nav-link ${S.scr === 'hist' ? 'active' : ''}" onclick="go('hist')">${ico('history', 16)} Historique</button>
+        <button class="nav-link ${playActive ? 'active' : ''}" ${playActive ? 'aria-current="page"' : ''} onclick="go('home')">${ico('home', 16)} Jouer</button>
+        <button class="nav-link ${S.scr === 'custom' ? 'active' : ''}" ${S.scr === 'custom' ? 'aria-current="page"' : ''} onclick="go('custom')">${ico('cards', 16)} Mes cartes</button>
+        <button class="nav-link ${S.scr === 'hist' ? 'active' : ''}" ${S.scr === 'hist' ? 'aria-current="page"' : ''} onclick="go('hist')">${ico('history', 16)} Historique</button>
       </nav>
 
       <div class="header-actions">
         <button class="icon-button" onclick="toggleThemeQuick()" aria-label="Changer le thème">
           ${ico(isDarkMode() ? 'sun' : 'moon', 17)}
         </button>
-        <button class="icon-button" onclick="go('set')" aria-label="Paramètres">
+        <button class="icon-button ${S.scr === 'set' ? 'active' : ''}" onclick="go('set')" aria-label="Paramètres">
           ${ico('settings', 17)}
         </button>
         <button class="profile-button" onclick="go('online')" aria-label="Mon profil en ligne">
@@ -893,18 +893,20 @@ const V = {
             <div class="level-labels"><span>Doux</span><span>Moyen</span><span>Audacieux</span></div>
           </div>
 
-          ${
-            S.playMode === 'local'
-              ? `<button class="start-button" ${S.cats.length && S.lvls.length ? '' : 'disabled'} onclick="start()">
-                  <span>Lancer la partie</span>
-                  <span class="start-icon">${ico('arrow', 17)}</span>
-                </button>`
-              : `<button class="start-button" onclick="go('online')">
-                  <span>${S.online ? `Ouvrir la salle ${esc(S.online.code)}` : 'Créer ou rejoindre une salle'}</span>
-                  <span class="start-icon">${ico('arrow', 17)}</span>
-                </button>`
-          }
-          <p class="ready-note">${ico('spark', 12)} ${readyCount} cartes prêtes à être tirées</p>
+          <div class="party-cta-wrap">
+            ${
+              S.playMode === 'local'
+                ? `<button class="start-button" ${S.cats.length && S.lvls.length ? '' : 'disabled'} onclick="start()">
+                    <span>Lancer la partie</span>
+                    <span class="start-icon">${ico('arrow', 17)}</span>
+                  </button>`
+                : `<button class="start-button" onclick="go('online')">
+                    <span>${S.online ? `Ouvrir la salle ${esc(S.online.code)}` : 'Créer ou rejoindre une salle'}</span>
+                    <span class="start-icon">${ico('arrow', 17)}</span>
+                  </button>`
+            }
+            <p class="ready-note">${ico('spark', 12)} ${readyCount} cartes prêtes à être tirées</p>
+          </div>
         </aside>
       </section>`;
   },
