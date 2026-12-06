@@ -1251,6 +1251,10 @@ const V = {
               .join('')}
           </div>
           <div class="stack">
+            <button class="btn ghost mobile-chat-cta" onclick="toggleChatDrawer(true)">
+              ${ico('chat', 16)} Ouvrir le tchat (Photo, Vidéo, Vocal)
+              ${S.unreadChat ? `<span class="chat-badge">${S.unreadChat}</span>` : ''}
+            </button>
             ${
               isHost
                 ? `

@@ -399,16 +399,56 @@ function addListenerRoom(roomRef) {
   });
 }
 
+function renderSingleChatMsg(m) {
+  if (m.sys) {
+    return `<div class="chat-sys" data-mid="${esc(m.id || '')}">${esc(m.text)}</div>`;
+  }
+  const isMe = m.fromId === S.me.id;
+  let mediaHtml = '';
+  if (m.mediaType === 'image' && m.mediaData) {
+    mediaHtml = `<img class="chat-media-img" src="${m.mediaData}" alt="Photo partagée" onclick="openMediaModal('${esc(m.id)}')">`;
+  } else if (m.mediaType === 'video' && m.mediaData) {
+    mediaHtml = `<video class="chat-media-vid" controls playsinline preload="metadata" src="${m.mediaData}"></video>`;
+  } else if (m.mediaType === 'audio' && m.mediaData) {
+    const dur = m.duration ? ` (${m.duration}s)` : '';
+    mediaHtml = `<div style="font-size:10px;opacity:.85;margin-top:2px">Message vocal${dur}</div><audio class="chat-media-aud" controls src="${m.mediaData}"></audio>`;
+  }
+  return `
+    <div class="chat-msg ${isMe ? 'me' : ''}" data-mid="${esc(m.id || '')}">
+      ${renderAvatar({ n: m.fromName, avatar: m.avatar, photo: m.photo, c: m.c || 0 }, 'sm')}
+      <div class="chat-bubble">
+        <div class="chat-meta"><span>${esc(m.fromName)}</span><span>${esc(m.time)}</span></div>
+        ${m.text ? `<div>${esc(m.text)}</div>` : ''}
+        ${mediaHtml}
+      </div>
+    </div>`;
+}
+
+function openMediaModal(msgId) {
+  const m = S.chat.find((x) => x.id === msgId);
+  if (m && m.mediaData) {
+    S.mediaPreview = m.mediaData;
+    draw();
+  }
+}
+
 function refreshChatOnly() {
-  const html = renderChatMessagesHtml();
   let updated = false;
   for (const cid of ['chat-msgs-desk', 'chat-msgs-drawer']) {
     const box = document.getElementById(cid);
-    if (box) {
-      box.innerHTML = html;
+    if (!box) continue;
+    if (typeof box.insertAdjacentHTML === 'function' && box.children && box.children.length > 0 && S.chat.length >= box.children.length) {
+      const existing = new Set(Array.from(box.children).map((el) => el.getAttribute && el.getAttribute('data-mid')));
+      const missing = S.chat.filter((m) => !existing.has(m.id || ''));
+      if (missing.length) {
+        box.insertAdjacentHTML('beforeend', missing.map(renderSingleChatMsg).join(''));
+        box.scrollTop = box.scrollHeight;
+      }
+    } else {
+      box.innerHTML = renderChatMessagesHtml();
       box.scrollTop = box.scrollHeight;
-      updated = true;
     }
+    updated = true;
   }
   const fab = document.querySelector && document.querySelector('.chat-fab');
   if (fab) {
@@ -628,10 +668,11 @@ function sendChatVideo(input) {
   const file = input && input.files && input.files[0];
   if (input) input.value = '';
   if (!file || !file.type.startsWith('video/') || !NET.chatRef) return;
-  if (file.size > 3 * 1024 * 1024) {
-    if (typeof showToast === 'function') showToast('Vidéo trop lourde (max 3 Mo). Envoyez un extrait plus court.');
+  if (file.size > 6 * 1024 * 1024) {
+    if (typeof showToast === 'function') showToast('Vidéo trop lourde (max 6 Mo). Envoyez un extrait plus court.');
     return;
   }
+  if (typeof showToast === 'function') showToast('Envoi de la vidéo en cours…');
   const reader = new FileReader();
   reader.onload = () => {
     pushChatPayload({ mediaType: 'video', mediaData: reader.result });
@@ -679,6 +720,7 @@ function toggleVoiceRecord() {
         ) || '';
       const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
       const chunks = [];
+      const startedAt = Date.now();
       NET.recorder = rec;
       NET.recStream = stream;
       NET.recording = true;
@@ -687,17 +729,23 @@ function toggleVoiceRecord() {
       rec.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) chunks.push(ev.data);
       };
+      rec.onerror = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        NET.recording = false;
+        if (typeof showToast === 'function') showToast('Erreur lors de l’enregistrement vocal.');
+        draw();
+      };
       rec.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
-        const dur = NET.recSec;
+        const dur = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
         NET.recSec = 0;
         if (rec._discard || !chunks.length) {
           draw();
           return;
         }
         const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
-        if (blob.size > 3 * 1024 * 1024) {
-          if (typeof showToast === 'function') showToast('Vocal trop volumineux (max 3 Mo).');
+        if (blob.size > 4 * 1024 * 1024) {
+          if (typeof showToast === 'function') showToast('Vocal trop volumineux (max 4 Mo).');
           draw();
           return;
         }
@@ -709,15 +757,15 @@ function toggleVoiceRecord() {
         reader.readAsDataURL(blob);
       };
 
-      rec.start();
+      rec.start(250);
       NET.recTimer = setInterval(() => {
-        NET.recSec++;
+        NET.recSec = Math.round((Date.now() - startedAt) / 1000);
         const lbl = document.getElementById('rec-timer');
         if (lbl) lbl.textContent = `${NET.recSec}s`;
         if (NET.recSec >= 45) {
           stopVoiceRecording(true);
         }
-      }, 1000);
+      }, 500);
       draw();
     })
     .catch(() => {
@@ -736,32 +784,7 @@ function toggleChatDrawer(open) {
 }
 
 function renderChatMessagesHtml() {
-  return S.chat
-    .map((m) => {
-      if (m.sys) {
-        return `<div class="chat-sys">${esc(m.text)}</div>`;
-      }
-      const isMe = m.fromId === S.me.id;
-      let mediaHtml = '';
-      if (m.mediaType === 'image' && m.mediaData) {
-        mediaHtml = `<img class="chat-media-img" src="${m.mediaData}" alt="Photo partagée" onclick="S.mediaPreview='${m.mediaData}';draw()">`;
-      } else if (m.mediaType === 'video' && m.mediaData) {
-        mediaHtml = `<video class="chat-media-vid" controls playsinline preload="metadata" src="${m.mediaData}"></video>`;
-      } else if (m.mediaType === 'audio' && m.mediaData) {
-        const dur = m.duration ? ` (${m.duration}s)` : '';
-        mediaHtml = `<div style="font-size:10px;opacity:.85;margin-top:2px">Message vocal${dur}</div><audio class="chat-media-aud" controls src="${m.mediaData}"></audio>`;
-      }
-      return `
-        <div class="chat-msg ${isMe ? 'me' : ''}">
-          ${renderAvatar({ n: m.fromName, avatar: m.avatar, photo: m.photo, c: m.c || 0 }, 'sm')}
-          <div class="chat-bubble">
-            <div class="chat-meta"><span>${esc(m.fromName)}</span><span>${esc(m.time)}</span></div>
-            ${m.text ? `<div>${esc(m.text)}</div>` : ''}
-            ${mediaHtml}
-          </div>
-        </div>`;
-    })
-    .join('');
+  return S.chat.map(renderSingleChatMsg).join('');
 }
 
 function renderChatPanel(isDrawer = false) {
@@ -784,26 +807,26 @@ function renderChatPanel(isDrawer = false) {
         ${
           NET.recording
             ? `<div class="chat-rec-bar">
-                <span>Enregistrement vocal en cours (<strong id="rec-timer">${NET.recSec}s</strong>)</span>
+                <span>Enregistrement vocal (<strong id="rec-timer">${NET.recSec}s</strong>)</span>
                 <button type="button" class="x" style="color:inherit;font-size:11px;font-weight:800" onclick="stopVoiceRecording(false);draw()">Annuler</button>
               </div>`
             : ''
         }
+        <div class="chat-tools">
+          <label class="chat-media-btn" aria-label="Envoyer une photo">
+            ${ico('image', 15)} <span>Photo</span>
+            <input type="file" accept="image/*" onchange="sendChatPhoto(this)">
+          </label>
+          <label class="chat-media-btn" aria-label="Envoyer une vidéo">
+            ${ico('video', 15)} <span>Vidéo</span>
+            <input type="file" accept="video/*" onchange="sendChatVideo(this)">
+          </label>
+          <button type="button" class="chat-media-btn ${NET.recording ? 'rec' : ''}" aria-label="Message vocal" onclick="toggleVoiceRecord()">
+            ${ico(NET.recording ? 'stop' : 'mic', 15)} <span>${NET.recording ? 'Envoyer' : 'Vocal'}</span>
+          </button>
+        </div>
         <div class="chat-input-row">
-          <div class="chat-tools">
-            <label class="chat-media-btn" title="Envoyer une photo" aria-label="Envoyer une photo">
-              ${ico('image', 16)}
-              <input type="file" accept="image/*" onchange="sendChatPhoto(this)">
-            </label>
-            <label class="chat-media-btn" title="Envoyer une vidéo" aria-label="Envoyer une vidéo">
-              ${ico('video', 16)}
-              <input type="file" accept="video/*" onchange="sendChatVideo(this)">
-            </label>
-            <button type="button" class="chat-media-btn ${NET.recording ? 'rec' : ''}" title="${NET.recording ? 'Envoyer le vocal' : 'Message vocal'}" aria-label="Message vocal" onclick="toggleVoiceRecord()">
-              ${ico(NET.recording ? 'stop' : 'mic', 16)}
-            </button>
-          </div>
-          <input id="${inputId}" type="text" maxlength="180" placeholder="Message…" aria-label="Message du tchat">
+          <input id="${inputId}" type="text" maxlength="180" placeholder="Écrire un message…" aria-label="Message du tchat">
           <button type="submit" class="btn chat-send" aria-label="Envoyer">${ico('send', 16)}</button>
         </div>
       </form>
