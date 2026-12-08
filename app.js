@@ -23,37 +23,27 @@ const sv = (k, v) => {
   } catch (e) {}
 };
 
-const DEFAULT_NAMES = ['Luna', 'Léo', 'Maya', 'Noah', 'Chloé', 'Adam', 'Zoé', 'Max', 'Inès', 'Tom'];
-
 const defaultMe = () => ({
   id: Math.random().toString(36).slice(2, 10),
-  n: 'Luna',
+  n: '',
   c: 0,
   avatar: 'luna',
   photo: ''
 });
 
-function makeDefaultPlayer(idx) {
-  const preset = ['luna', 'leo', 'maya', 'noah', 'chloe', 'adam', 'zoe', 'max'][idx % 8];
-  return {
-    n: DEFAULT_NAMES[idx] || `Joueur ${idx + 1}`,
-    c: idx,
-    avatar: preset,
-    photo: ''
-  };
-}
-
 const S = {
-  scr: 'home',
-  playMode: 'local', // 'local' | 'online'
-  players: [0, 1, 2, 3].map(makeDefaultPlayer),
+  scr: 'splash',
+  players: [
+    { n: '', c: 0, avatar: 'luna', photo: '' },
+    { n: '', c: 1, avatar: 'leo', photo: '' }
+  ],
   me: ld('lg_me', defaultMe()),
-  cats: ['humour', 'amitie', 'defis', 'soi', 'perso'],
+  cats: ['amour', 'humour', 'couple'],
   lvls: [1, 2],
-  rounds: 5,
+  rounds: 3,
   custom: ld('lg_custom', []),
   hist: ld('lg_hist', []),
-  theme: ld('lg_theme', 'light'),
+  theme: ld('lg_theme', 'auto'),
   vib: ld('lg_vib', true),
   g: null,
   code: '',
@@ -80,16 +70,6 @@ function showToast(msg) {
   }, 3200);
 }
 
-function isDarkMode() {
-  if (S.theme === 'dark') return true;
-  if (S.theme === 'light') return false;
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-color-scheme: dark)').matches
-  );
-}
-
 function applyTheme() {
   const r = document.documentElement;
   if (S.theme === 'auto') {
@@ -102,29 +82,21 @@ function applyTheme() {
 let spinTimer = null;
 
 const ICON_PATHS = {
-  home: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10M9 20v-6h6v6"/>',
-  users: '<path d="M16 20v-1.5A4.5 4.5 0 0 0 11.5 14h-5A4.5 4.5 0 0 0 2 18.5V20"/><circle cx="9" cy="7" r="4"/><path d="M16 4.3a4 4 0 0 1 0 7.4M22 20v-1.5a4.5 4.5 0 0 0-3.2-4.3"/>',
-  heart: '<path d="M20.8 5.8a5.5 5.5 0 0 0-7.8 0L12 6.9l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 22l8.8-8.4a5.5 5.5 0 0 0 0-7.8Z"/>',
-  spark: '<path d="m12 2 1.6 5.1L19 9l-5.4 1.9L12 16l-1.6-5.1L5 9l5.4-1.9L12 2Z"/><path d="m19 15 .8 2.4L22 18l-2.2.7L19 21l-.8-2.3L16 18l2.2-.6L19 15Z"/>',
-  laugh: '<circle cx="12" cy="12" r="9"/><path d="M8.5 10h.01M15.5 10h.01M8 14c1 3 7 3 8 0"/>',
-  chat: '<path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v8Z"/>',
-  bolt: '<path d="m13 2-9 12h8l-1 8 9-12h-8l1-8Z"/>',
-  brain: '<path d="M9.5 4.5A3.5 3.5 0 0 0 6 8v1a3 3 0 0 0-1 5.8V16a4 4 0 0 0 4 4h1V5.5a2 2 0 0 0-.5-1Z"/><path d="M14.5 4.5A3.5 3.5 0 0 1 18 8v1a3 3 0 0 1 1 5.8V16a4 4 0 0 1-4 4h-1V5.5a2 2 0 0 1 .5-1ZM7 10h3M14 14h4"/>',
-  eye: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/>',
-  flame: '<path d="M13.5 2S14 6 10 9c-2.7 2-3 4.5-1.5 6.5 0-2.5 1.5-4 3.5-5.5 0 3 3 3.5 3 6.5 0 1.8-1.3 3.2-3 3.5 4.5.3 8-2.6 8-7 0-5-4-7.5-6.5-11Z"/>',
-  cards: '<rect x="5" y="3" width="13" height="18" rx="2" transform="rotate(-8 11.5 12)"/><path d="m13 7 4 3-4 3-4-3 4-3Z"/>',
-  history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
-  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.6v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/>',
-  moon: '<path d="M20.8 15.3A9 9 0 0 1 8.7 3.2 9 9 0 1 0 20.8 15.3Z"/>',
-  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
-  minus: '<path d="M5 12h14"/>',
-  arrow: '<path d="M5 12h14M14 7l5 5-5 5"/>',
-  check: '<path d="m5 12 4 4L19 6"/>',
-  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.4 3 14.6 0 18M12 3c-3 3.4-3 14.6 0 18"/>',
-  device: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 17h6"/>',
+  heart: '<path d="M12 21s-7-4.35-9.33-8.36C1.14 9.98 2.4 6.2 5.9 5.28A5.2 5.2 0 0 1 12 7.4a5.2 5.2 0 0 1 6.1-2.12c3.5.92 4.76 4.7 3.23 7.36C19 16.65 12 21 12 21z"/>',
+  couple: '<path d="M9.5 18.5S4 15 2.6 11.7C1.6 9.4 2.7 6.8 5.2 6.1c1.7-.5 3.5.2 4.3 1.7.8-1.5 2.6-2.2 4.3-1.7 2.5.7 3.6 3.3 2.6 5.6-1.4 3.3-6.9 6.8-6.9 6.8z"/><path d="M15.5 20s-3.5-2.2-4.6-4.4m5-9.2c1.5-.3 3.1.4 3.9 1.8.9 1.6.5 3.6-.8 5-1.1 1.2-3.5 3-3.5 3"/>',
+  smile: '<circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4 4 0 0 0 7 0"/><line x1="9" y1="9.5" x2="9.01" y2="9.5"/><line x1="15" y1="9.5" x2="15.01" y2="9.5"/>',
+  brain: '<path d="M9.5 4a3.5 3.5 0 0 0-3.4 4.3A3.5 3.5 0 0 0 5 14.8 3.5 3.5 0 0 0 8.5 20H12V4H9.5z"/><path d="M14.5 4a3.5 3.5 0 0 1 3.4 4.3 3.5 3.5 0 0 1 1.1 6.5A3.5 3.5 0 0 1 15.5 20H12V4h2.5z"/>',
+  flame: '<path d="M12 22c4.4 0 7-3.1 7-7 0-4.2-3-7.6-5.3-10.5-.4-.5-1.2-.2-1.2.4 0 2.1-1.3 3.4-2.5 4.2-.6-1.5-.6-3.1-.1-4.5.2-.6-.5-1.1-1-.7C6 6.2 5 10.2 5 15c0 3.9 2.6 7 7 7z"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="3.5"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.2a3.5 3.5 0 0 1 0 6.6"/>',
+  message: '<path d="M21 12a8.5 8.5 0 0 1-12.1 7.7L3 21l1.4-5.2A8.5 8.5 0 1 1 21 12z"/>',
+  sparkles: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z"/>',
+  star: '<polygon points="12 3 14.9 8.8 21.3 9.7 16.6 14.2 17.7 20.6 12 17.6 6.3 20.6 7.4 14.2 2.7 9.7 9.1 8.8 12 3"/>',
+  zap: '<polygon points="13 2 4 14 11 14 10 22 20 10 13 10 13 2"/>',
+  palette: '<circle cx="12" cy="12" r="9"/><circle cx="9.5" cy="9.5" r="1.2" fill="currentColor"/><circle cx="14.5" cy="9.5" r="1.2" fill="currentColor"/><circle cx="8.5" cy="14" r="1.2" fill="currentColor"/><path d="M16.5 13.5c0 1.4-1.1 2.5-2.5 2.5h-.5a1.5 1.5 0 0 0 0 3"/>',
   close: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  check: '<polyline points="20 6 9 17 4 12"/>',
+  card: '<rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M12 9l1.2 2.5 2.8.4-2 1.9.5 2.7-2.5-1.3-2.5 1.3.5-2.7-2-1.9 2.8-.4L12 9z"/>',
   wheel: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.2"/><line x1="12" y1="3" x2="12" y2="9.8"/><line x1="12" y1="14.2" x2="12" y2="21"/><line x1="4.2" y1="7.5" x2="10.1" y2="10.9"/><line x1="13.9" y1="13.1" x2="19.8" y2="16.5"/><line x1="19.8" y1="7.5" x2="13.9" y2="10.9"/><line x1="10.1" y1="13.1" x2="4.2" y2="16.5"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5-6 6-3-3-4 4"/>',
   video: '<rect x="2" y="6" width="14" height="12" rx="2"/><polygon points="22 8 16 12 22 16 22 8"/>',
@@ -132,24 +104,55 @@ const ICON_PATHS = {
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
   send: '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
-  trophy: '<path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M7 6H4v2a3 3 0 0 0 3 3"/><path d="M17 6h3v2a3 3 0 0 1-3 3"/>'
+  globe: '<circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/>',
+  trophy: '<path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M7 6H4v2a3 3 0 0 0 3 3"/><path d="M17 6h3v2a3 3 0 0 1-3 3"/>',
+  sliders: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>'
 };
 
 function ico(name, size = 16) {
-  const path = ICON_PATHS[name] || ICON_PATHS.spark;
-  return `<span class="ico" aria-hidden="true"><svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${path}</svg></span>`;
+  const path = ICON_PATHS[name] || ICON_PATHS.star;
+  return `<span class="ico" aria-hidden="true"><svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${path}</svg></span>`;
+}
+
+function brandLogo(celebrate = false) {
+  return `
+    <div class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 92 92" fill="none">
+        <defs>
+          <linearGradient id="aovRose" x1="10" y1="10" x2="72" y2="76" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#ff4b8b"/>
+            <stop offset="100%" stop-color="#b5246b"/>
+          </linearGradient>
+          <linearGradient id="aovPlum" x1="22" y1="14" x2="84" y2="82" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#7b2cbf"/>
+            <stop offset="100%" stop-color="#3c096c"/>
+          </linearGradient>
+        </defs>
+        <g transform="rotate(-10 36 46)">
+          <rect x="12" y="16" width="44" height="58" rx="14" fill="url(#aovPlum)" stroke="rgba(255,255,255,0.35)" stroke-width="2"/>
+          <path d="M34 37c-4.5 0-8 3.1-8 7s3.5 7 8 7c1.4 0 2.7-.3 3.9-.9l3.1 1.4-.9-3c1.2-1.2 1.9-2.8 1.9-4.5 0-3.9-3.5-7-8-7z" fill="#fff" opacity="0.92"/>
+        </g>
+        <g transform="rotate(10 54 46)">
+          <rect x="34" y="14" width="44" height="58" rx="14" fill="url(#aovRose)" stroke="rgba(255,255,255,0.5)" stroke-width="2"/>
+          <polygon points="57 28 46 44 54 44 52 58 64 41 56 41 57 28" fill="#fff"/>
+        </g>
+        ${celebrate ? '<circle cx="16" cy="20" r="3" fill="#ff9ec4"/><circle cx="78" cy="22" r="3" fill="#ff9ec4"/><circle cx="46" cy="10" r="2.5" fill="#fff"/>' : ''}
+      </svg>
+    </div>`;
 }
 
 const TURN_SLICES = [
-  { t: 'a', label: 'ACTION', icon: 'bolt', color: '#ff5b73' },
-  { t: 'v', label: 'VÉRITÉ', icon: 'chat', color: '#6840d8' },
-  { t: 'a', label: 'ACTION', icon: 'bolt', color: '#ee4663' },
-  { t: 'v', label: 'VÉRITÉ', icon: 'chat', color: '#5731be' },
-  { t: 'a', label: 'ACTION', icon: 'bolt', color: '#ff7c91' },
-  { t: 'v', label: 'VÉRITÉ', icon: 'chat', color: '#8160e9' }
+  { t: 'a', label: 'ACTION', icon: 'zap', color: '#ff3e83' },
+  { t: 'v', label: 'VÉRITÉ', icon: 'message', color: '#6f2dbd' },
+  { t: 'a', label: 'ACTION', icon: 'zap', color: '#d9266d' },
+  { t: 'v', label: 'VÉRITÉ', icon: 'message', color: '#5a189a' },
+  { t: 'a', label: 'ACTION', icon: 'zap', color: '#b5175c' },
+  { t: 'v', label: 'VÉRITÉ', icon: 'message', color: '#3c096c' }
 ];
 
-const REROLL_COLORS = ['#ff5b73', '#6840d8', '#dc6b2c', '#198d78', '#4774d8', '#8154ce'];
+const REROLL_COLORS = ['#E85D93', '#6b2a6e', '#e67e22', '#16a085', '#2980b9', '#8e44ad'];
 
 function clearSpin() {
   if (spinTimer) {
@@ -161,7 +164,7 @@ function clearSpin() {
 const go = (s) => {
   clearSpin();
   if (S.g) S.g.spinning = false;
-  if (s === 'home' && S.online && S.scr === 'game') {
+  if (s === 'home' && S.online) {
     disconnectOnline(true);
   }
   S.editingAvatar = null;
@@ -179,7 +182,7 @@ const buzz = () => {
 
 const back = (t) => `<button class="back" onclick="go('${t}')">‹ Retour</button>`;
 
-const av = (p, sizeClass = '') => renderAvatar(p, sizeClass);
+const av = (p) => renderAvatar(p);
 
 function syncHost() {
   if (S.online && S.online.role === 'host' && NET.roomRef) {
@@ -201,18 +204,6 @@ function sendOnlineAction(name, extra = {}) {
     return true;
   }
   return false;
-}
-
-function countCatCards(k) {
-  if (k === 'mine') return S.custom.length;
-  return D.filter((c) => c[0] === k).length;
-}
-
-function countReadyCards() {
-  const all = [...D, ...S.custom.map((c) => ['mine', c.t, 0, c.x])];
-  return all.filter(
-    (c) => S.cats.includes(c[0]) && (c[2] === 0 || S.lvls.includes(c[2]))
-  ).length;
 }
 
 function pool(type) {
@@ -255,7 +246,7 @@ function buildRerollSlices(excludeText) {
       t,
       x: chosen[3],
       label: `${t === 'v' ? 'VÉRITÉ' : 'ACTION'} #${i + 1}`,
-      icon: t === 'v' ? 'chat' : 'bolt',
+      icon: t === 'v' ? 'message' : 'zap',
       color: REROLL_COLORS[i % REROLL_COLORS.length]
     };
   });
@@ -276,7 +267,7 @@ function renderWheel(slices, angle, spinning, btnLabel, onSpinName) {
       const y1 = (cy - r * Math.cos(sr)).toFixed(2);
       const x2 = (cx + r * Math.sin(er)).toFixed(2);
       const y2 = (cy - r * Math.cos(er)).toFixed(2);
-      const iconPath = ICON_PATHS[sl.icon] || ICON_PATHS.spark;
+      const iconPath = ICON_PATHS[sl.icon] || ICON_PATHS.star;
       return `
         <path d="M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 0 1 ${x2} ${y2} Z" fill="${sl.color}" stroke="#ffffff" stroke-width="2" />
         <g transform="rotate(${midDeg} ${cx} ${cy})">
@@ -292,7 +283,7 @@ function renderWheel(slices, angle, spinning, btnLabel, onSpinName) {
     const a = (i * 30 * Math.PI) / 180;
     const px = (150 + 143 * Math.sin(a)).toFixed(2);
     const py = (150 - 143 * Math.cos(a)).toFixed(2);
-    return `<circle cx="${px}" cy="${py}" r="3.2" fill="#ffffff" opacity="0.92"/>`;
+    return `<circle cx="${px}" cy="${py}" r="3.2" fill="#ffffff" opacity="0.9"/>`;
   }).join('');
 
   return `
@@ -300,14 +291,14 @@ function renderWheel(slices, angle, spinning, btnLabel, onSpinName) {
       <div class="wheel-stage">
         <div class="wheel-pointer" aria-hidden="true"></div>
         <svg class="wheel-svg" viewBox="0 0 300 300" role="img" aria-label="Roue de tirage">
-          <circle cx="150" cy="150" r="148" fill="#25212f" />
+          <circle cx="150" cy="150" r="148" fill="#1c0b2b" />
           <g id="wheel-rotor" class="wheel-rotor" style="transform:rotate(${angle}deg)">
             ${wedges}
           </g>
           <circle cx="150" cy="150" r="142" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="2.5" />
           ${pegs}
-          <circle cx="150" cy="150" r="42" fill="var(--surface-solid)" stroke="rgba(255,255,255,0.75)" stroke-width="3" />
-          <circle cx="150" cy="150" r="11" fill="var(--purple)" />
+          <circle cx="150" cy="150" r="42" fill="var(--card-solid)" stroke="rgba(255,255,255,0.65)" stroke-width="3" />
+          <circle cx="150" cy="150" r="11" fill="var(--ac)" />
         </svg>
       </div>
       <button class="btn" id="spin-btn" ${spinning ? 'disabled' : ''} onclick="${onSpinName}()">
@@ -466,11 +457,6 @@ function getRanking() {
 function start() {
   clearSpin();
   S.players = S.players.filter((p) => p.n.trim());
-  if (S.players.length < 2) {
-    showToast('Ajoutez au moins 2 joueurs pour commencer.');
-    go('players');
-    return;
-  }
   const scores = {};
   S.players.forEach((p, idx) => {
     if (!p.id) p.id = `p_${idx}`;
@@ -569,34 +555,6 @@ function isPresetActive(mode) {
   );
 }
 
-function toggleAllCats() {
-  const keys = Object.keys(CATS);
-  const allSelected = keys.every((k) => S.cats.includes(k));
-  S.cats = allSelected ? ['humour', 'amitie'] : [...keys];
-  draw();
-}
-
-function setMaxIntensity(maxLvl) {
-  S.lvls = Array.from({ length: maxLvl }, (_, i) => i + 1);
-  draw();
-}
-
-function setPlayerCount(delta) {
-  const next = Math.max(2, Math.min(10, S.players.length + delta));
-  while (S.players.length < next) {
-    S.players.push(makeDefaultPlayer(S.players.length));
-  }
-  if (S.players.length > next) {
-    S.players.splice(next);
-  }
-  draw();
-}
-
-function setRounds(delta) {
-  S.rounds = Math.max(1, Math.min(10, S.rounds + delta));
-  draw();
-}
-
 function tog(arr, v) {
   const i = S[arr].indexOf(v);
   if (i < 0) {
@@ -609,13 +567,13 @@ function tog(arr, v) {
 
 function addP() {
   if (S.players.length < 10) {
-    S.players.push(makeDefaultPlayer(S.players.length));
+    const preset = AVATARS[S.players.length % AVATARS.length].id;
+    S.players.push({ n: '', c: S.players.length, avatar: preset, photo: '' });
     draw();
   }
 }
 
 function delP(i) {
-  if (S.players.length <= 2) return;
   S.players.splice(i, 1);
   S.editingAvatar = null;
   draw();
@@ -666,7 +624,7 @@ function copyCode(asLink = false) {
 }
 
 function renderConfetti() {
-  const colors = ['#ff5b73', '#6840d8', '#ffd166', '#50b594', '#8160e9', '#ff7c91'];
+  const colors = ['#E85D93', '#FFB6D0', '#6b2a6e', '#e67e22', '#16a085', '#2980b9'];
   const pieces = Array.from({ length: 24 }, (_, i) => {
     const left = ((i * 37) % 96) + 2;
     const delay = ((i % 8) * 0.14).toFixed(2);
@@ -682,7 +640,7 @@ function addC() {
   if (!x) return;
   S.custom.push({ t, x });
   sv('lg_custom', S.custom);
-  showToast('Carte ajoutée à « Mes cartes »');
+  draw();
 }
 
 function delC(i) {
@@ -698,262 +656,125 @@ function setTheme(t) {
   draw();
 }
 
-function toggleThemeQuick() {
-  setTheme(isDarkMode() ? 'light' : 'dark');
-}
-
 function setVib() {
   S.vib = !S.vib;
   sv('lg_vib', S.vib);
   draw();
 }
 
-function renderTopbar() {
-  const playActive = ['home', 'players', 'online', 'game', 'end'].includes(S.scr);
-  return `
-    <header class="topbar">
-      <button class="logo" onclick="go('home')" aria-label="Accueil Action ou Vérité">
-        <span class="logo-mark" aria-hidden="true">
-          <span class="logo-card logo-action">A</span>
-          <span class="logo-card logo-truth">V</span>
-        </span>
-        <span class="logo-type">
-          <strong>ACTION</strong>
-          <span>OU VÉRITÉ</span>
-        </span>
-      </button>
-
-      <nav class="desktop-nav" aria-label="Navigation principale">
-        <button class="nav-link ${playActive ? 'active' : ''}" ${playActive ? 'aria-current="page"' : ''} onclick="go('home')">${ico('home', 16)} Jouer</button>
-        <button class="nav-link ${S.scr === 'custom' ? 'active' : ''}" ${S.scr === 'custom' ? 'aria-current="page"' : ''} onclick="go('custom')">${ico('cards', 16)} Mes cartes</button>
-        <button class="nav-link ${S.scr === 'hist' ? 'active' : ''}" ${S.scr === 'hist' ? 'aria-current="page"' : ''} onclick="go('hist')">${ico('history', 16)} Historique</button>
-      </nav>
-
-      <div class="header-actions">
-        <button class="icon-button" onclick="toggleThemeQuick()" aria-label="Changer le thème">
-          ${ico(isDarkMode() ? 'sun' : 'moon', 17)}
-        </button>
-        <button class="icon-button ${S.scr === 'set' ? 'active' : ''}" onclick="go('set')" aria-label="Paramètres">
-          ${ico('settings', 17)}
-        </button>
-        <button class="profile-button" onclick="go('online')" aria-label="Mon profil en ligne">
-          ${renderAvatar(S.me, 'sm')}
-          <span class="profile-name">${esc(S.me.n.trim() || 'Profil')}</span>
-        </button>
-      </div>
-    </header>`;
-}
-
-function renderMobileNav() {
-  if (S.scr === 'game') return '';
-  const playActive = ['home', 'players', 'online', 'end'].includes(S.scr);
-  return `
-    <nav class="mobile-nav" aria-label="Navigation mobile">
-      <button class="${playActive ? 'active' : ''}" onclick="go('home')">${ico('home', 18)}<span>Jouer</span></button>
-      <button class="${S.scr === 'custom' ? 'active' : ''}" onclick="go('custom')">${ico('cards', 18)}<span>Mes cartes</span></button>
-      <button class="${S.scr === 'hist' ? 'active' : ''}" onclick="go('hist')">${ico('history', 18)}<span>Historique</span></button>
-      <button class="${S.scr === 'set' ? 'active' : ''}" onclick="go('set')">${ico('settings', 18)}<span>Réglages</span></button>
-    </nav>`;
+function mkCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  S.code = Array.from({ length: 5 }, () => chars[Math.floor(Math.random() * 32)]).join('');
+  draw();
 }
 
 const V = {
-  home: () => {
-    const allCats = Object.keys(CATS);
-    const allSelected = allCats.every((k) => S.cats.includes(k));
-    const maxLvl = Math.max(1, ...(S.lvls.length ? S.lvls : [1]));
-    const lvlLabel = LV[maxLvl - 1] || 'Doux';
-    const readyCount = countReadyCards();
-    const estMinutes = Math.ceil(S.players.length * S.rounds * 1.3);
+  splash: () => `
+    <div class="hero">
+      <div class="hero-card">
+        ${brandLogo(false)}
+        <div class="logo">ACTION OU VÉRITÉ</div>
+        <p class="sub" style="margin-bottom:0">Osez la vérité, relevez le défi.</p>
+      </div>
+    </div>`,
 
-    return `
-      <section class="hero">
-        <div class="eyebrow"><span></span>LA SOIRÉE COMMENCE ICI</div>
-        <h1>Des questions vraies.<br><em>Des défis mémorables.</em></h1>
-        <p>Choisis ton ambiance, rassemble tes proches et laisse la roue décider du reste.</p>
-        <div class="hero-stats">
-          <div><strong>${D.length + S.custom.length}</strong><span>cartes</span></div>
-          <i></i>
-          <div><strong>${allCats.length}</strong><span>catégories</span></div>
-          <i></i>
-          <div><strong>2–10</strong><span>joueurs</span></div>
+  home: () => `
+    <div class="hero">
+      <div class="hero-card">
+        ${brandLogo(false)}
+        <div class="logo">ACTION OU VÉRITÉ</div>
+        <p class="sub">Des soirées inoubliables entre amis ou en couple, en local comme à distance.</p>
+        <div class="hero-pills">
+          <span class="hero-pill">${ico('wheel', 13)} Roue aléatoire</span>
+          <span class="hero-pill">${ico('globe', 13)} Multi-pays</span>
+          <span class="hero-pill">${ico('message', 13)} Tchat en direct</span>
         </div>
-      </section>
-
-      <section class="setup-grid">
-        <div class="panel mode-panel">
-          <div class="section-heading">
-            <div><span class="step">01</span><h2>Choisis ton ambiance</h2></div>
-            <span class="helper">Tu pourras tout personnaliser</span>
-          </div>
-
-          <div class="mode-grid">
-            <button class="mode-card friends ${isPresetActive('amis') ? 'selected' : ''}" onclick="applyPreset('amis')">
-              <span class="selection-check">${ico('check', 12)}</span>
-              <span class="mode-icon">${ico('users', 24)}</span>
-              <span class="mode-copy">
-                <small>POUR RIRE ENSEMBLE</small>
-                <strong>Entre amis</strong>
-                <span>Drôle, complice et inattendu</span>
-              </span>
-              ${ico('arrow', 16)}
-            </button>
-
-            <button class="mode-card couple ${isPresetActive('couple') ? 'selected' : ''}" onclick="applyPreset('couple')">
-              <span class="selection-check">${ico('check', 12)}</span>
-              <span class="mode-icon">${ico('heart', 24)}</span>
-              <span class="mode-copy">
-                <small>POUR SE RAPPROCHER</small>
-                <strong>En couple</strong>
-                <span>Intime, tendre et audacieux</span>
-              </span>
-              ${ico('arrow', 16)}
-            </button>
-          </div>
-
-          <div class="category-header">
-            <h3>Catégories <span>${S.cats.length} sélectionnées</span></h3>
-            <button onclick="toggleAllCats()">${allSelected ? 'Tout désélectionner' : 'Tout sélectionner'}</button>
-          </div>
-
-          <div class="category-grid">
-            ${Object.entries(CATS)
-              .map(([k, v]) => {
-                const active = S.cats.includes(k);
-                return `
-                  <button class="category-chip ${v[2]} ${active ? 'active' : ''}" onclick="tog('cats','${k}')">
-                    <span class="category-icon">${ico(v[0], 14)}</span>
-                    <span>${v[1]}</span>
-                    <small>${countCatCards(k)}</small>
-                  </button>`;
-              })
-              .join('')}
-          </div>
-        </div>
-
-        <aside class="panel party-panel">
-          <div class="section-heading compact">
-            <div><span class="step">02</span><h2>Prépare la partie</h2></div>
-          </div>
-
-          <div class="play-location">
-            <button class="${S.playMode === 'local' ? 'active' : ''}" onclick="S.playMode='local';draw()">
-              ${ico('device', 17)}
-              <span>En local<small>Un seul appareil</small></span>
-            </button>
-            <button class="${S.playMode === 'online' ? 'active' : ''}" onclick="S.playMode='online';draw()">
-              ${ico('globe', 17)}
-              <span>En ligne<small>Avec un code</small></span>
-            </button>
-          </div>
-
-          ${
-            S.playMode === 'local'
-              ? `
-                <div class="setting-row">
-                  <div><span>Joueurs</span><small>De 2 à 10 personnes</small></div>
-                  <div class="stepper">
-                    <button aria-label="Retirer un joueur" onclick="setPlayerCount(-1)">${ico('minus', 14)}</button>
-                    <strong>${S.players.length}</strong>
-                    <button aria-label="Ajouter un joueur" onclick="setPlayerCount(1)">${ico('plus', 14)}</button>
-                  </div>
-                </div>
-
-                <div class="players-preview">
-                  ${S.players
-                    .slice(0, 5)
-                    .map((p) => `<button class="av-btn" aria-label="Personnaliser les joueurs" onclick="go('players')">${renderAvatar(p)}</button>`)
-                    .join('')}
-                  ${S.players.length > 5 ? `<button class="more-players" onclick="go('players')">+${S.players.length - 5}</button>` : ''}
-                  <button class="add-player" aria-label="Modifier les prénoms et avatars" onclick="go('players')">${ico('plus', 15)}</button>
-                </div>`
-              : `
-                <div class="pl" style="margin-bottom:14px">
-                  <button class="av-btn" aria-label="Modifier mon profil" onclick="go('online')">${renderAvatar(S.me)}</button>
-                  <span class="n">${esc(S.me.n.trim() || 'Votre profil')}<br><small style="color:var(--muted);font-weight:500">Multijoueur & tchat vidéo/photo/vocal</small></span>
-                  <button class="x" aria-label="Ouvrir" onclick="go('online')">${ico('arrow', 16)}</button>
-                </div>`
-          }
-
-          <div class="setting-row rounds-row">
-            <div><span>Tours par joueur</span><small>Environ ${estMinutes} min de jeu</small></div>
-            <div class="stepper">
-              <button aria-label="Diminuer le nombre de tours" onclick="setRounds(-1)">${ico('minus', 14)}</button>
-              <strong>${S.rounds}</strong>
-              <button aria-label="Augmenter le nombre de tours" onclick="setRounds(1)">${ico('plus', 14)}</button>
-            </div>
-          </div>
-
-          <div class="level-block">
-            <div class="level-title"><span>Intensité</span><small>${lvlLabel}</small></div>
-            <div class="level-scale">
-              <button class="${maxLvl >= 1 ? 'filled' : ''}" aria-label="Doux" onclick="setMaxIntensity(1)"></button>
-              <button class="${maxLvl >= 2 ? 'filled' : ''}" aria-label="Moyen" onclick="setMaxIntensity(2)"></button>
-              <button class="${maxLvl >= 3 ? 'filled' : ''}" aria-label="Audacieux" onclick="setMaxIntensity(3)"></button>
-            </div>
-            <div class="level-labels"><span>Doux</span><span>Moyen</span><span>Audacieux</span></div>
-          </div>
-
-          <div class="party-cta-wrap">
-            ${
-              S.playMode === 'local'
-                ? `<button class="start-button" ${S.cats.length && S.lvls.length ? '' : 'disabled'} onclick="start()">
-                    <span>Lancer la partie</span>
-                    <span class="start-icon">${ico('arrow', 17)}</span>
-                  </button>`
-                : `<button class="start-button" onclick="go('online')">
-                    <span>${S.online ? `Ouvrir la salle ${esc(S.online.code)}` : 'Créer ou rejoindre une salle'}</span>
-                    <span class="start-icon">${ico('arrow', 17)}</span>
-                  </button>`
-            }
-            <p class="ready-note">${ico('spark', 12)} ${readyCount} cartes prêtes à être tirées</p>
-          </div>
-        </aside>
-      </section>`;
-  },
-
-  players: () => `
-    <div class="sub-page">
-      <div class="panel page-panel">
-        ${back('home')}
-        <h2>Joueurs & Avatars</h2>
-        <p class="sub">Touchez un avatar pour choisir un personnage ou importer une photo depuis votre galerie.</p>
         <div class="stack">
-          ${S.players
-            .map(
-              (p, i) => `
-              <div>
-                <div class="pl">
-                  <button class="av-btn" aria-label="Changer l’avatar du joueur ${i + 1}" onclick="toggleAvatarPicker('local',${i})">
-                    ${av(p)}
-                    <span class="av-edit-badge">${ico('image', 10)}</span>
-                  </button>
-                  <input
-                    type="text"
-                    aria-label="Nom du joueur ${i + 1}"
-                    placeholder="Prénom"
-                    maxlength="16"
-                    value="${esc(p.n)}"
-                    oninput="setN(${i},this.value)"
-                    style="border:0;padding:6px;background:transparent"
-                  >
-                  ${S.players.length > 2 ? `<button class="x" aria-label="Supprimer" onclick="delP(${i})">${ico('close', 17)}</button>` : ''}
-                </div>
-                ${S.editingAvatar && S.editingAvatar.target === 'local' && S.editingAvatar.idx === i ? renderAvatarPicker('local', i, p) : ''}
-              </div>`
-            )
-            .join('')}
-        </div>
-        <div class="stack" style="margin-top:16px">
-          <button class="btn ghost" onclick="addP()">${ico('plus', 16)} Ajouter un joueur</button>
-          <button class="btn" id="go" ${S.players.filter((p) => p.n.trim()).length < 2 ? 'disabled' : ''} onclick="start()">Lancer la partie</button>
+          <button class="btn" onclick="go('players')">${ico('users', 18)} Jouer en local</button>
+          <button class="btn ghost" onclick="go('online')">${ico('globe', 18)} Jouer en ligne</button>
+          <div class="home-grid">
+            <button class="home-mini" onclick="go('custom')">${ico('sliders', 18)}<span>Mes cartes</span></button>
+            <button class="home-mini" onclick="go('hist')">${ico('clock', 18)}<span>Historique</span></button>
+            <button class="home-mini" onclick="go('set')">${ico('settings', 18)}<span>Paramètres</span></button>
+          </div>
         </div>
       </div>
     </div>`,
 
+  players: () => `
+    ${back('home')}
+    <h2>Les joueurs</h2>
+    <p class="sub">Touchez un avatar pour choisir un personnage ou une photo de votre galerie.</p>
+    <div class="stack">
+      ${S.players
+        .map(
+          (p, i) => `
+          <div>
+            <div class="pl">
+              <button class="av-btn" aria-label="Changer l’avatar du joueur ${i + 1}" onclick="toggleAvatarPicker('local',${i})">
+                ${av(p)}
+                <span class="av-edit-badge">${ico('image', 10)}</span>
+              </button>
+              <input
+                type="text"
+                aria-label="Nom du joueur ${i + 1}"
+                placeholder="Prénom"
+                maxlength="16"
+                value="${esc(p.n)}"
+                oninput="setN(${i},this.value)"
+                style="border:0;padding:6px;background:transparent"
+              >
+              ${S.players.length > 2 ? `<button class="x" aria-label="Supprimer" onclick="delP(${i})">${ico('close', 18)}</button>` : ''}
+            </div>
+            ${S.editingAvatar && S.editingAvatar.target === 'local' && S.editingAvatar.idx === i ? renderAvatarPicker('local', i, p) : ''}
+          </div>`
+        )
+        .join('')}
+    </div>
+    <button class="btn ghost" style="margin:12px 0 20px" onclick="addP()">+ Ajouter un joueur</button>
+    <button class="btn" id="go" ${S.players.filter((p) => p.n.trim()).length < 2 ? 'disabled' : ''} onclick="go('config')">Continuer</button>`,
+
+  config: () => `
+    ${back(S.online ? 'online' : 'players')}
+    <h2>La partie</h2>
+    <p class="sub">Choisissez une ambiance ou personnalisez vos catégories.</p>
+    <div class="lab">Ambiance rapide</div>
+    <div class="chips">
+      <button class="chip" aria-pressed="${isPresetActive('amis')}" onclick="applyPreset('amis')">${ico('users', 16)} Entre amis</button>
+      <button class="chip" aria-pressed="${isPresetActive('couple')}" onclick="applyPreset('couple')">${ico('couple', 16)} En couple</button>
+    </div>
+    <div class="lab">Catégories</div>
+    <div class="chips">
+      ${Object.entries(CATS)
+        .map(
+          ([k, v]) =>
+            `<button class="chip" aria-pressed="${S.cats.includes(k)}" onclick="tog('cats','${k}')">${ico(v[0], 16)} ${v[1]}</button>`
+        )
+        .join('')}
+    </div>
+    <div class="lab">Niveaux</div>
+    <div class="chips">
+      ${LV.map(
+        (l, i) =>
+          `<button class="chip" aria-pressed="${S.lvls.includes(i + 1)}" onclick="tog('lvls',${i + 1})">Niveau ${i + 1} · ${l}</button>`
+      ).join('')}
+    </div>
+    <div class="lab">Nombre de tours : ${S.rounds}</div>
+    <input
+      type="range"
+      min="1"
+      max="10"
+      value="${S.rounds}"
+      aria-label="Nombre de tours"
+      oninput="S.rounds=+this.value;this.previousElementSibling.textContent='Nombre de tours : '+this.value"
+      style="width:100%;accent-color:var(--ac)"
+    >
+    <p class="sub" style="margin-top:18px">La roue décide entre Action et Vérité. Si une carte est trop compliquée, signalez-la : avec l’accord commun, un onglet ouvre la roue aléatoire pour un nouveau défi obligatoire.</p>
+    <button class="btn" ${S.cats.length && S.lvls.length ? '' : 'disabled'} onclick="start()">Commencer</button>`,
+
   game: () => {
     const g = S.g;
-    const activeIdx = g.turn % S.players.length;
-    const p = S.players[activeIdx];
+    const p = S.players[g.turn % S.players.length];
     const c = g.card;
     const phase = g.phase || 'spin_turn';
     const isMyTurn = !S.online || (p && p.id === S.me.id) || (S.online.role === 'host' && !p.id);
@@ -963,7 +784,7 @@ const V = {
 
     if (phase === 'spin_turn') {
       body = `
-        <p class="sub" style="text-align:center;margin-top:8px">
+        <p class="sub" style="text-align:center;margin-top:14px">
           ${isMyTurn ? `${esc(p.n)}, faites tourner la roue : le résultat vous sera imposé !` : `C’est au tour de ${esc(p.n)} de tourner la roue…`}
         </p>
         ${renderWheel(TURN_SLICES, g.angle, g.spinning || !isMyTurn, isMyTurn ? 'Tourner la roue' : `En attente de ${p.n}`, 'spinTurn')}`;
@@ -1035,7 +856,7 @@ const V = {
       body = `
         <div class="notice">${ico('check', 16)} Accord commun validé ! Utilisez l’onglet pour faire apparaître la roue aléatoire.</div>
         <div class="tabs" role="tablist">
-          <button class="tab-btn ${!onWheelTab ? 'active' : ''}" ${g.spinning || !isMyTurn ? 'disabled' : ''} onclick="setRerollTab('agreed_tab')">${ico('cards', 16)} Carte signalée</button>
+          <button class="tab-btn ${!onWheelTab ? 'active' : ''}" ${g.spinning || !isMyTurn ? 'disabled' : ''} onclick="setRerollTab('agreed_tab')">${ico('card', 16)} Carte signalée</button>
           <button class="tab-btn ${onWheelTab ? 'active' : 'pulse'}" ${g.spinning || !isMyTurn ? 'disabled' : ''} onclick="setRerollTab('spin_reroll')">${ico('wheel', 16)} Faire apparaître la roue</button>
         </div>
         ${
@@ -1064,58 +885,53 @@ const V = {
         }`;
     }
 
+    const activeIdx = g.turn % S.players.length;
     const scoreboardHtml = `
       <div class="scoreboard" aria-label="Scores en direct">
         ${S.players
-          .map((pl, idx) => {
-            const pts = getScore(pl, idx);
-            return `
-              <div class="score-pill ${idx === activeIdx ? 'active' : ''}">
-                ${renderAvatar(pl, 'sm')}
-                <span>${esc(pl.n)}</span>
-                <span class="score-pts">${pts} pt${pts > 1 ? 's' : ''}</span>
-              </div>`;
-          })
+          .map(
+            (pl, idx) => {
+              const pts = getScore(pl, idx);
+              return `
+            <div class="score-pill ${idx === activeIdx ? 'active' : ''}">
+              ${renderAvatar(pl, 'sm')}
+              <span>${esc(pl.n)}</span>
+              <span class="score-pts">${pts} pt${pts > 1 ? 's' : ''}</span>
+            </div>`;
+            }
+          )
           .join('')}
       </div>`;
 
-    const gameCard = `
+    const mainHtml = `
       <div class="online-main">
-        <div class="panel page-panel">
-          <div class="turn">
-            ${av(p)}
-            <div>
-              <b>${esc(p.n)}</b>
-              <small>Joueur ${activeIdx + 1} sur ${S.players.length} · Tour ${Math.floor(g.turn / S.players.length) + 1} sur ${S.rounds}</small>
-            </div>
-          </div>
-          <div class="bar" role="progressbar" aria-valuenow="${g.turn}" aria-valuemax="${g.total}">
-            <i style="width:${(g.turn / g.total) * 100}%"></i>
-          </div>
-          ${scoreboardHtml}
-          ${body}
-          <div style="text-align:center;margin-top:18px">
-            <button class="back" style="margin:0" onclick="go('home')">Quitter la partie</button>
+        <div class="turn">
+          ${av(p)}
+          <div>
+            <b>${esc(p.n)}</b>
+            <small>Joueur ${activeIdx + 1} sur ${S.players.length} · Tour ${Math.floor(g.turn / S.players.length) + 1} sur ${S.rounds}</small>
           </div>
         </div>
+        <div class="bar" role="progressbar" aria-valuenow="${g.turn}" aria-valuemax="${g.total}">
+          <i style="width:${(g.turn / g.total) * 100}%"></i>
+        </div>
+        ${scoreboardHtml}
+        ${body}
+        <button class="back" style="margin:22px auto 0" onclick="go('home')">Quitter la partie</button>
       </div>`;
 
-    if (!S.online) {
-      return `<div class="sub-page">${gameCard}</div>`;
-    }
+    if (!S.online) return mainHtml;
 
     return `
-      <div class="sub-page wide">
-        <div class="online-layout with-chat">
-          ${gameCard}
-          <div class="desktop-chat">${renderChatPanel(false)}</div>
-        </div>
-        <button class="btn chat-fab" onclick="toggleChatDrawer(true)">
-          ${ico('chat', 18)} Tchat
-          ${S.unreadChat ? `<span class="chat-badge">${S.unreadChat}</span>` : ''}
-        </button>
-        ${S.chatOpen ? `<div class="chat-drawer-bg" onclick="if(event.target===this)toggleChatDrawer(false)">${renderChatPanel(true)}</div>` : ''}
-      </div>`;
+      <div class="online-layout with-chat">
+        ${mainHtml}
+        <div class="desktop-chat">${renderChatPanel(false)}</div>
+      </div>
+      <button class="btn chat-fab" onclick="toggleChatDrawer(true)">
+        ${ico('message', 18)} Tchat
+        ${S.unreadChat ? `<span class="chat-badge">${S.unreadChat}</span>` : ''}
+      </button>
+      ${S.chatOpen ? `<div class="chat-drawer-bg" onclick="if(event.target===this)toggleChatDrawer(false)">${renderChatPanel(true)}</div>` : ''}`;
   },
 
   end: () => {
@@ -1131,30 +947,29 @@ const V = {
 
     return `
       ${renderConfetti()}
-      <div class="sub-page">
-        <div class="panel page-panel" style="text-align:center">
-          <h2>${headline}</h2>
-          <p class="sub">${S.g.total} tours joués · ${S.g.done} validés · ${S.g.skipped} refusés</p>
-          <div class="lab" style="text-align:left">Classement final</div>
-          <div class="stack" style="margin-bottom:20px;text-align:left">
-            ${ranking
-              .map((r, pos) => {
-                const isWin = topScore > 0 && r.score === topScore;
-                return `
-                  <div class="podium-row ${isWin ? 'winner' : ''}">
-                    <div class="rank-num">${isWin ? ico('trophy', 15) : pos + 1}</div>
-                    ${renderAvatar(r.player)}
-                    <span style="flex:1;font-weight:700">${esc(r.player.n)}</span>
-                    <span class="score-pts">${r.score} pt${r.score > 1 ? 's' : ''}</span>
-                  </div>`;
-              })
-              .join('')}
-          </div>
-          <div class="stack">
-            ${!S.online || S.online.role === 'host' ? `<button class="btn" onclick="start()">Rejouer</button>` : `<div class="notice">En attente de l’hôte pour rejouer…</div>`}
-            ${S.online ? `<button class="btn ghost" onclick="go('online')">Retour à la salle</button>` : ''}
-            <button class="btn ghost" onclick="go('home')">Retour à l’accueil</button>
-          </div>
+      <div class="hero" style="justify-content:flex-start;padding-top:12px">
+        ${brandLogo(true)}
+        <h2 style="font-size:clamp(1.9rem,5vw,2.5rem)">${headline}</h2>
+        <p class="sub">${S.g.total} tours joués · ${S.g.done} validés · ${S.g.skipped} refusés</p>
+        <div class="lab" style="text-align:left">Classement final</div>
+        <div class="stack" style="margin-bottom:20px;text-align:left">
+          ${ranking
+            .map((r, pos) => {
+              const isWin = topScore > 0 && r.score === topScore;
+              return `
+                <div class="podium-row ${isWin ? 'winner' : ''}">
+                  <div class="rank-num">${isWin ? ico('trophy', 15) : pos + 1}</div>
+                  ${renderAvatar(r.player)}
+                  <span style="flex:1;font-weight:700">${esc(r.player.n)}</span>
+                  <span class="score-pts">${r.score} pt${r.score > 1 ? 's' : ''}</span>
+                </div>`;
+            })
+            .join('')}
+        </div>
+        <div class="stack">
+          ${!S.online || S.online.role === 'host' ? `<button class="btn" onclick="start()">Rejouer</button>` : `<div class="notice">En attente de l’hôte pour rejouer…</div>`}
+          ${S.online ? `<button class="btn ghost" onclick="go('online')">Retour à la salle</button>` : ''}
+          <button class="btn ghost" onclick="go('home')">Retour à l’accueil</button>
         </div>
       </div>`;
   },
@@ -1185,188 +1000,171 @@ const V = {
     if (!inRoom) {
       const fbReady = isFirebaseConfigured();
       return `
-        <div class="sub-page">
-          <div class="panel page-panel">
-            ${back('home')}
-            <h2>Jouer en ligne</h2>
-            <p class="sub">Jouez à distance en temps réel via Firebase avec tchat photo, vidéo et vocal.</p>
-            ${profileBox}
-            ${NET.statusMsg ? `<div class="notice" style="margin-top:12px">${ico('globe', 16)} ${esc(NET.statusMsg)}</div>` : ''}
-            ${
-              !fbReady
-                ? `<div class="agree-box" style="text-align:left;margin-top:14px">
-                    <h3>URL Realtime Database requise</h3>
-                    <p>Collez votre <code>databaseURL</code> Firebase :</p>
-                    <input id="fb-cfg-input" type="text" placeholder="https://action-8ff20-default-rtdb.firebaseio.com">
-                    <button class="btn" style="margin-top:10px" onclick="saveQuickFirebaseConfig()">Enregistrer l’URL</button>
-                  </div>`
-                : `<div class="stack" style="margin-top:14px">
-                    <button class="btn" onclick="hostOnlineRoom()">${ico('globe', 18)} Créer une salle</button>
-                    <div class="row" style="margin-top:4px">
-                      <input
-                        id="join-code"
-                        type="text"
-                        placeholder="Code à 5 caractères"
-                        maxlength="5"
-                        value="${esc(S.joinCode)}"
-                        oninput="S.joinCode=this.value.toUpperCase()"
-                        aria-label="Code d’invitation"
-                        style="text-transform:uppercase;text-align:center;letter-spacing:0.15em"
-                      >
-                      <button class="btn ghost" style="width:auto;min-width:125px" onclick="joinOnlineRoom(S.joinCode)">Rejoindre</button>
-                    </div>
-                  </div>`
-            }
-          </div>
+        ${back('home')}
+        <h2>Jouer en ligne</h2>
+        <p class="sub">Jouez à distance en temps réel via Firebase, partout dans le monde, avec tchat en direct.</p>
+        ${profileBox}
+        ${NET.statusMsg ? `<div class="notice" style="margin-top:12px">${ico('globe', 16)} ${esc(NET.statusMsg)}</div>` : ''}
+        ${
+          !fbReady
+            ? `<div class="agree-box" style="text-align:left;margin-top:14px">
+                <h3>URL Realtime Database requise</h3>
+                <p>Votre projet Firebase (<strong>${esc((window.FIREBASE_CONFIG && window.FIREBASE_CONFIG.projectId) || 'action-8ff20')}</strong>) est bien renseigné, il manque uniquement <code>databaseURL</code> dans <strong>firebase-config.js</strong> après activation de <strong>Realtime Database</strong> :</p>
+                <input id="fb-cfg-input" type="text" placeholder="https://action-8ff20-default-rtdb.europe-west1.firebasedatabase.app">
+                <button class="btn" style="margin-top:10px" onclick="saveQuickFirebaseConfig()">Enregistrer l’URL</button>
+              </div>`
+            : `<div class="stack" style="margin-top:14px">
+                <button class="btn" onclick="hostOnlineRoom()">${ico('globe', 18)} Créer une salle</button>
+                <div class="row" style="margin-top:4px">
+                  <input
+                    id="join-code"
+                    type="text"
+                    placeholder="Code à 5 caractères"
+                    maxlength="5"
+                    value="${esc(S.joinCode)}"
+                    oninput="S.joinCode=this.value.toUpperCase()"
+                    aria-label="Code d’invitation"
+                    style="text-transform:uppercase;text-align:center;letter-spacing:0.15em"
+                  >
+                  <button class="btn ghost" style="width:auto;min-width:125px" onclick="joinOnlineRoom(S.joinCode)">Rejoindre</button>
+                </div>
+              </div>`
+        }
+        <div class="hi" style="margin-top:18px">
+          <small>Synchronisation temps réel via Firebase Realtime Database — compatible Vercel, Wi-Fi et réseaux 4G/5G internationaux.</small>
         </div>`;
     }
 
     const mainLobby = `
       <div class="online-main">
-        <div class="panel page-panel">
-          ${back('home')}
-          <h2>Salle ${esc(S.online.code)}</h2>
-          <p class="sub">${esc(NET.statusMsg || 'Connecté')}</p>
-          ${profileBox}
-          <div class="gc vr" style="min-height:0;text-align:center;padding:20px;margin:14px 0">
-            <small>Code d’invitation à partager</small>
-            <p style="font-size:2.2rem;letter-spacing:0.22em;margin-bottom:14px">${esc(S.online.code)}</p>
-            <div class="row" style="justify-content:center;flex-wrap:wrap">
-              <button class="btn ghost" style="width:auto;padding:8px 14px;min-height:38px" onclick="copyCode(false)">
-                ${ico(S.copied === 'code' ? 'check' : 'copy', 15)} ${S.copied === 'code' ? 'Code copié !' : 'Copier le code'}
-              </button>
-              <button class="btn ghost" style="width:auto;padding:8px 14px;min-height:38px" onclick="copyCode(true)">
-                ${ico(S.copied === 'link' ? 'check' : 'globe', 15)} ${S.copied === 'link' ? 'Lien copié !' : 'Copier le lien'}
-              </button>
-            </div>
-          </div>
-          <div class="lab">Joueurs connectés (${S.players.length})</div>
-          <div class="stack" style="margin-bottom:16px">
-            ${S.players
-              .map(
-                (pl, idx) => `
-                <div class="pl">
-                  ${renderAvatar(pl)}
-                  <span class="n">${esc(pl.n)} ${pl.id === S.me.id ? '<small style="color:var(--purple)">(Vous)</small>' : idx === 0 ? '<small style="color:var(--muted)">(Hôte)</small>' : ''}</span>
-                </div>`
-              )
-              .join('')}
-          </div>
-          <div class="stack">
-            <button class="btn ghost mobile-chat-cta" onclick="toggleChatDrawer(true)">
-              ${ico('chat', 16)} Ouvrir le tchat (Photo, Vidéo, Vocal)
-              ${S.unreadChat ? `<span class="chat-badge">${S.unreadChat}</span>` : ''}
+        ${back('home')}
+        <h2>Salle ${esc(S.online.code)}</h2>
+        <p class="sub">${esc(NET.statusMsg || 'Connecté')}</p>
+        ${profileBox}
+        <div class="gc" style="min-height:0;text-align:center;padding:20px;margin:12px 0">
+          <small>Code d’invitation à partager</small>
+          <p style="font-size:2.4rem;letter-spacing:0.22em;margin-bottom:12px">${esc(S.online.code)}</p>
+          <div class="row" style="justify-content:center;flex-wrap:wrap">
+            <button class="btn ghost" style="width:auto;padding:8px 14px;min-height:38px" onclick="copyCode(false)">
+              ${ico(S.copied === 'code' ? 'check' : 'copy', 16)} ${S.copied === 'code' ? 'Code copié !' : 'Copier le code'}
             </button>
-            ${
-              isHost
-                ? `
-                  <button class="btn" ${S.players.length < 2 ? 'disabled' : ''} onclick="start()">Lancer la partie (${S.players.length})</button>
-                  <button class="btn ghost" onclick="go('home')">Ajuster catégories & tours</button>`
-                : `<div class="notice">En attente que l’hôte lance la partie… Vous pouvez discuter, envoyer photos, vidéos ou vocaux dans le tchat !</div>`
-            }
-            <button class="btn ghost" onclick="disconnectOnline()">Quitter la salle</button>
+            <button class="btn ghost" style="width:auto;padding:8px 14px;min-height:38px" onclick="copyCode(true)">
+              ${ico(S.copied === 'link' ? 'check' : 'globe', 16)} ${S.copied === 'link' ? 'Lien copié !' : 'Copier le lien'}
+            </button>
           </div>
+        </div>
+        <div class="lab">Joueurs connectés (${S.players.length})</div>
+        <div class="stack" style="margin-bottom:16px">
+          ${S.players
+            .map(
+              (pl, idx) => `
+              <div class="pl">
+                ${renderAvatar(pl)}
+                <span class="n">${esc(pl.n)} ${pl.id === S.me.id ? '<small style="color:var(--ac)">(Vous)</small>' : idx === 0 ? '<small style="color:var(--mu)">(Hôte)</small>' : ''}</span>
+              </div>`
+            )
+            .join('')}
+        </div>
+        <div class="stack">
+          <button class="btn ghost mobile-chat-cta" onclick="toggleChatDrawer(true)">
+            ${ico('message', 17)} Ouvrir le tchat (Photo, Vidéo, Vocal)
+            ${S.unreadChat ? `<span class="chat-badge">${S.unreadChat}</span>` : ''}
+          </button>
+          ${
+            isHost
+              ? `
+                <button class="btn" ${S.players.length < 2 ? 'disabled' : ''} onclick="start()">Lancer la partie (${S.players.length})</button>
+                <button class="btn ghost" onclick="go('config')">Choisir catégories & tours</button>`
+              : `<div class="notice">En attente que l’hôte lance la partie… Vous pouvez déjà discuter dans le tchat !</div>`
+          }
+          <button class="btn ghost" onclick="disconnectOnline()">Quitter la salle</button>
         </div>
       </div>`;
 
     return `
-      <div class="sub-page wide">
-        <div class="online-layout with-chat">
-          ${mainLobby}
-          <div class="desktop-chat">${renderChatPanel(false)}</div>
-        </div>
-        <button class="btn chat-fab" onclick="toggleChatDrawer(true)">
-          ${ico('chat', 18)} Tchat
-          ${S.unreadChat ? `<span class="chat-badge">${S.unreadChat}</span>` : ''}
-        </button>
-        ${S.chatOpen ? `<div class="chat-drawer-bg" onclick="if(event.target===this)toggleChatDrawer(false)">${renderChatPanel(true)}</div>` : ''}
-      </div>`;
+      <div class="online-layout with-chat">
+        ${mainLobby}
+        <div class="desktop-chat">${renderChatPanel(false)}</div>
+      </div>
+      <button class="btn chat-fab" onclick="toggleChatDrawer(true)">
+        ${ico('message', 18)} Tchat
+        ${S.unreadChat ? `<span class="chat-badge">${S.unreadChat}</span>` : ''}
+      </button>
+      ${S.chatOpen ? `<div class="chat-drawer-bg" onclick="if(event.target===this)toggleChatDrawer(false)">${renderChatPanel(true)}</div>` : ''}`;
   },
 
   custom: () => `
-    <div class="sub-page">
-      <div class="panel page-panel">
-        ${back('home')}
-        <h2>Mes cartes</h2>
-        <p class="sub">Ajoutez vos propres questions et défis personnalisés.</p>
-        <div class="stack">
-          <select id="ct" aria-label="Type">
-            <option value="v">Vérité</option>
-            <option value="a">Action</option>
-          </select>
-          <textarea id="cx" rows="3" placeholder="Écrivez votre question ou votre défi" maxlength="200"></textarea>
-          <button class="btn" onclick="addC()">Ajouter la carte</button>
-        </div>
-        <div class="lab">Vos cartes (${S.custom.length})</div>
-        ${
-          S.custom.length
-            ? `<div class="stack">
-                ${S.custom
-                  .map(
-                    (c, i) => `
-                    <div class="pl">
-                      <span class="n"><small style="color:var(--muted)">${c.t === 'v' ? 'Vérité' : 'Action'}</small><br>${esc(c.x)}</span>
-                      <button class="x" aria-label="Supprimer" onclick="delC(${i})">${ico('close', 17)}</button>
-                    </div>`
-                  )
-                  .join('')}
-              </div>`
-            : `<p class="empty">Aucune carte pour l’instant. Activez « Mes cartes » sur l’accueil pour les utiliser.</p>`
-        }
-      </div>
-    </div>`,
+    ${back('home')}
+    <h2>Mes cartes</h2>
+    <p class="sub">Ajoutez vos propres questions et défis.</p>
+    <div class="stack">
+      <select id="ct" aria-label="Type">
+        <option value="v">Vérité</option>
+        <option value="a">Action</option>
+      </select>
+      <textarea id="cx" rows="3" placeholder="Écrivez votre question ou votre défi" maxlength="200"></textarea>
+      <button class="btn" onclick="addC()">Ajouter la carte</button>
+    </div>
+    <div class="lab">Vos cartes (${S.custom.length})</div>
+    ${
+      S.custom.length
+        ? `<div class="stack">
+            ${S.custom
+              .map(
+                (c, i) => `
+                <div class="pl">
+                  <span class="n"><small style="color:var(--mu)">${c.t === 'v' ? 'Vérité' : 'Action'}</small><br>${esc(c.x)}</span>
+                  <button class="x" aria-label="Supprimer" onclick="delC(${i})">${ico('close', 18)}</button>
+                </div>`
+              )
+              .join('')}
+          </div>`
+        : `<p class="empty">Aucune carte pour l’instant. Activez « Mes cartes » dans la configuration pour les utiliser.</p>`
+    }`,
 
   hist: () => `
-    <div class="sub-page">
-      <div class="panel page-panel">
-        ${back('home')}
-        <h2>Historique</h2>
-        <p class="sub">Vos dernières parties et leurs gagnants.</p>
-        ${
-          S.hist.length
-            ? `<div class="stack">
-                ${S.hist
-                  .map(
-                    (h) => `
-                    <div class="hi">
-                      <b>${esc(h.d)}</b> · ${h.t} tours${h.winner ? ` · ${ico('trophy', 14)} ${esc(h.winner)} (${h.topScore || 0} pt${(h.topScore || 0) > 1 ? 's' : ''})` : ''}<br>
-                      <small>${h.p.map(esc).join(', ')} — ${h.done} validés, ${h.sk} non validés</small>
-                    </div>`
-                  )
-                  .join('')}
-              </div>`
-            : `<p class="empty">Aucune partie jouée. Lancez-en une !</p>`
-        }
-      </div>
-    </div>`,
+    ${back('home')}
+    <h2>Historique</h2>
+    <p class="sub">Vos dernières parties.</p>
+    ${
+      S.hist.length
+        ? `<div class="stack">
+            ${S.hist
+              .map(
+                (h) => `
+                <div class="hi">
+                  <b>${esc(h.d)}</b> · ${h.t} tours${h.winner ? ` · ${ico('trophy', 14)} ${esc(h.winner)} (${h.topScore || 0} pt${(h.topScore || 0) > 1 ? 's' : ''})` : ''}<br>
+                  <small>${h.p.map(esc).join(', ')} — ${h.done} validés, ${h.sk} non validés</small>
+                </div>`
+              )
+              .join('')}
+          </div>`
+        : `<p class="empty">Aucune partie jouée. Lancez-en une !</p>`
+    }`,
 
   set: () => `
-    <div class="sub-page">
-      <div class="panel page-panel">
-        ${back('home')}
-        <h2>Réglages</h2>
-        <p class="sub">Personnalisez l’apparence et les retours.</p>
-        <div class="lab">Thème</div>
-        <div class="chips">
-          ${[
-            ['auto', 'Automatique'],
-            ['light', 'Clair'],
-            ['dark', 'Sombre']
-          ]
-            .map(
-              ([k, l]) =>
-                `<button class="chip" aria-pressed="${S.theme === k}" onclick="setTheme('${k}')">${l}</button>`
-            )
-            .join('')}
-        </div>
-        <div class="tg">
-          <span>Vibrations</span>
-          <button class="chip" aria-pressed="${S.vib}" onclick="setVib()">${S.vib ? 'Activées' : 'Désactivées'}</button>
-        </div>
-        <div class="hi" style="margin-top:20px">
-          <small>Vos cartes et votre historique restent sur cet appareil. ACTION OU VÉRITÉ repose sur le consentement et l’accord commun du groupe à chaque tour.</small>
-        </div>
-      </div>
+    ${back('home')}
+    <h2>Paramètres</h2>
+    <p class="sub">Ajustez l’ambiance.</p>
+    <div class="lab">Thème</div>
+    <div class="chips">
+      ${[
+        ['auto', 'Automatique'],
+        ['light', 'Clair'],
+        ['dark', 'Sombre']
+      ]
+        .map(
+          ([k, l]) =>
+            `<button class="chip" aria-pressed="${S.theme === k}" onclick="setTheme('${k}')">${l}</button>`
+        )
+        .join('')}
+    </div>
+    <div class="tg">
+      <span>Vibrations</span>
+      <button class="chip" aria-pressed="${S.vib}" onclick="setVib()">${S.vib ? 'Activées' : 'Désactivées'}</button>
+    </div>
+    <div class="hi" style="margin-top:20px">
+      <small>Vos cartes et votre historique restent sur cet appareil. ACTION OU VÉRITÉ repose sur le consentement et l’accord commun du groupe à chaque tour.</small>
     </div>`
 };
 
@@ -1378,30 +1176,19 @@ function draw() {
       ? { id: active.id, val: active.value, pos: active.selectionStart }
       : null;
 
+  const wide = Boolean(S.online && (S.scr === 'online' || S.scr === 'game'));
+  if ($.classList) $.classList.toggle('wide', wide);
+
   const pendingTarget = NET.pendingSpinTarget;
   if (pendingTarget != null && S.g) {
     S.g.angle = NET.lastWheelAngle;
   }
 
-  const toastHtml = S.toast
-    ? `<div class="toast" role="status"><span>${ico('check', 15)}</span>${esc(S.toast)}</div>`
-    : '';
+  const toastHtml = S.toast ? `<div class="toast" role="status">${esc(S.toast)}</div>` : '';
   const modalHtml = S.mediaPreview
     ? `<div class="media-modal" onclick="S.mediaPreview='';draw()"><img src="${S.mediaPreview}" alt="Aperçu photo"></div>`
     : '';
-
-  $.innerHTML = `
-    <div class="app ${isDarkMode() ? 'dark' : ''}">
-      <div class="orb orb-one" aria-hidden="true"></div>
-      <div class="orb orb-two" aria-hidden="true"></div>
-      ${renderTopbar()}
-      <main>
-        <div class="screen-anim">${V[S.scr]()}</div>
-      </main>
-      ${renderMobileNav()}
-      ${toastHtml}
-      ${modalHtml}
-    </div>`;
+  $.innerHTML = `<div class="screen-anim">${V[S.scr]()}</div>${toastHtml}${modalHtml}`;
 
   if (pendingTarget != null && S.g) {
     S.g.angle = pendingTarget;
@@ -1446,9 +1233,11 @@ applyTheme();
     const room = (params.get('salle') || params.get('room') || '').trim().toUpperCase();
     if (/^[A-Z0-9]{5}$/.test(room)) {
       S.joinCode = room;
-      S.playMode = 'online';
       S.scr = 'online';
     }
   } catch (e) {}
 })();
 draw();
+setTimeout(() => {
+  if (S.scr === 'splash') go('home');
+}, 1600);

@@ -793,7 +793,7 @@ function renderChatPanel(isDrawer = false) {
   return `
     <aside class="chat-panel" aria-label="Tchat de la partie">
       <div class="chat-head">
-        <span class="row" style="gap:8px">${ico('chat', 17)} Discussion en direct</span>
+        <span class="row" style="gap:8px">${ico('message', 17)} Discussion en direct</span>
         <span class="chat-status">
           <span class="dot-live" aria-hidden="true"></span>
           ${S.players.length} connecté(s)
